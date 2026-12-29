@@ -205,8 +205,8 @@ func TestPartialLineLogAndPlainPurity(t *testing.T) {
 		t.Fatalf("write failed: %v", err)
 	}
 	got := out.String()
-	if !strings.Contains(got, "partial-no-newline\n") {
-		t.Fatalf("expected trailing newline after partial log write, got %q", got)
+	if !strings.Contains(got, "partial-no-newline\r\n") {
+		t.Fatalf("expected trailing CRLF after partial log write, got %q", got)
 	}
 
 	plainOut := &syncBuffer{}
@@ -476,6 +476,46 @@ func TestActiveItemRateAndRcloneLayout(t *testing.T) {
 	for _, ln := range compactLines {
 		if StringWidth(ln) > 48 {
 			t.Fatalf("compact line exceeded width 48 (got %d): %q", StringWidth(ln), ln)
+		}
+	}
+}
+
+// TestRawModeUsesCRLF ensures multi-line TTY redraws emit \r\n between lines
+// so raw-mode PTYs (OPOST disabled by key reader) never staircase or drift.
+func TestRawModeUsesCRLF(t *testing.T) {
+	out := &syncBuffer{}
+	now := time.Unix(4000, 0)
+	r := New(Options{
+		Mode:     ModeTTY,
+		Out:      out,
+		Color:    false,
+		UTF8:     true,
+		Now:      func() time.Time { return now },
+		TermSize: func() (int, int, bool) { return 100, 24, true },
+	})
+	r.vtOK = true
+	r.tracker = NewStatsTracker(now)
+	r.tracker.Update(Snapshot{
+		Phase:       "pack",
+		BytesDone:   10 * 1024 * 1024,
+		BytesTotal:  100 * 1024 * 1024,
+		FilesDone:   1,
+		FilesTotal:  10,
+		ChecksDone:  12,
+		ChecksTotal: 12,
+	}, now)
+	r.renderMu.Lock()
+	r.drawLocked(now)
+	r.renderMu.Unlock()
+
+	raw := out.String()
+	if !strings.Contains(raw, "\r\n") {
+		t.Fatalf("expected CRLF between TTY lines, got %q", raw)
+	}
+	// Ensure no bare \n (every \n must be preceded by \r).
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '\n' && (i == 0 || raw[i-1] != '\r') {
+			t.Fatalf("found bare LF at index %d in %q", i, raw)
 		}
 	}
 }

@@ -349,7 +349,7 @@ func (r *Renderer) Notify(msg string) {
 	}
 	r.renderMu.Lock()
 	r.clearBlockLocked()
-	_, _ = io.WriteString(r.opts.Out, clean+"\n")
+	_, _ = io.WriteString(r.opts.Out, "\r"+clean+"\r\n")
 	r.drawLocked(r.opts.Now())
 	r.renderMu.Unlock()
 }
@@ -368,12 +368,13 @@ func (w *logBridgeWriter) Write(p []byte) (int, error) {
 	defer w.r.renderMu.Unlock()
 
 	w.r.clearBlockLocked()
-	n, err := w.r.opts.Out.Write(p)
-	if p[len(p)-1] != '\n' {
-		_, _ = w.r.opts.Out.Write([]byte{'\n'})
-	}
+	// Normalize LF to CRLF because interactive key reader puts the PTY into raw mode (OPOST off).
+	normalized := bytes.ReplaceAll(bytes.TrimRight(p, "\r\n"), []byte("\n"), []byte("\r\n"))
+	_, _ = w.r.opts.Out.Write([]byte{'\r'})
+	_, err := w.r.opts.Out.Write(normalized)
+	_, _ = w.r.opts.Out.Write([]byte("\r\n"))
 	w.r.drawLocked(w.r.opts.Now())
-	return n, err
+	return len(p), err
 }
 
 func (r *Renderer) ttyLoop() {
@@ -510,10 +511,12 @@ func (r *Renderer) drawLocked(now time.Time) {
 	lines := r.buildLines(now, maxW, rows)
 	r.clearBlockLocked()
 	var b bytes.Buffer
+	// Write explicit \r\n because term.MakeRaw disables OPOST on the shared PTY.
 	for i, ln := range lines {
 		if i > 0 {
-			b.WriteByte('\n')
+			b.WriteString("\r\n")
 		}
+		b.WriteByte('\r')
 		b.WriteString(ln)
 	}
 	_, _ = r.opts.Out.Write(b.Bytes())
@@ -570,7 +573,7 @@ func (r *Renderer) renderFinalLocked(now time.Time) {
 	} else if r.color && snap.ErrorsCount > 0 {
 		msg = style(true, ansiRed, msg)
 	}
-	_, _ = io.WriteString(r.opts.Out, msg+"\n")
+	_, _ = io.WriteString(r.opts.Out, "\r"+msg+"\r\n")
 }
 
 func (r *Renderer) badge(snap Snapshot) (plain string, ansi string) {

@@ -76,14 +76,19 @@ func (e *Engine) makeEmitter(cb func(ProgressEvent)) func(ProgressEvent) {
 	}
 	var mu sync.Mutex
 	var last time.Time
+	var lastPhase string
 	return func(ev ProgressEvent) {
 		mu.Lock()
 		defer mu.Unlock()
-		immediate := ev.Phase == "sync" || ev.Phase == "scan" || ev.Phase == "commit" || ev.Phase == "done" || ev.Phase == "delete" || ev.Err != "" || ev.ItemState == "done" || ev.ItemState == "error"
+		phaseChanged := ev.Phase != "" && ev.Phase != lastPhase
+		immediate := phaseChanged || ev.Phase == "sync" || ev.Phase == "scan" || ev.Phase == "commit" || ev.Phase == "done" || ev.Phase == "delete" || ev.Err != "" || ev.ItemState == "done" || ev.ItemState == "error"
 		if !immediate && !last.IsZero() && ev.Time.Sub(last) < 100*time.Millisecond {
 			return
 		}
 		last = ev.Time
+		if ev.Phase != "" {
+			lastPhase = ev.Phase
+		}
 		cb(ev)
 	}
 }
