@@ -45,14 +45,15 @@ func NewIgnoreMatcher(patterns []string) (*IgnoreMatcher, error) {
 		if strings.HasPrefix(line, "#") {
 			continue
 		}
-		// Strip leading escape for literal '#' or '!' or ' '.
-		if strings.HasPrefix(line, `\#`) || strings.HasPrefix(line, `\!`) {
+		// Strip leading escape for literal '#' or '!'.
+		escapedBang := strings.HasPrefix(line, `\!`)
+		if strings.HasPrefix(line, `\#`) || escapedBang {
 			line = line[1:]
 		}
 		line = unescapeSpaces(line)
 
 		negate := false
-		if strings.HasPrefix(line, "!") {
+		if !escapedBang && strings.HasPrefix(line, "!") {
 			negate = true
 			line = line[1:]
 			if line == "" {
