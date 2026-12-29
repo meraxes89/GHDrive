@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"os"
 	"syscall"
+	"time"
 
 	"github.com/meraxes89/GHDrive/internal/logx"
+	"github.com/meraxes89/GHDrive/internal/progress"
 	"github.com/spf13/cobra"
 )
 
@@ -32,6 +34,11 @@ type globalFlags struct {
 	logFileMaxSize    int64
 	logFileMaxBackups int
 	noProgress        bool
+	progress          bool
+	progressInterval  time.Duration
+	statsInterval     time.Duration
+	statsOneLine      bool
+	noInteractive     bool
 	dryRun            bool
 	yes               bool
 }
@@ -41,6 +48,7 @@ type rootContext struct {
 	gf          *globalFlags
 	primaryCtx  context.Context
 	shutdownCtx context.Context
+	sigCtrl     *signalController
 	logCore     *logx.Core
 	logger      *slog.Logger
 }
@@ -60,6 +68,15 @@ func (rc *rootContext) initLogging(cmd *cobra.Command) error {
 	}
 	if explicitLogLevel && (explicitQuiet || explicitVerbose) {
 		return usageErr("cannot combine --log-level with --quiet/-q or --verbose/-v")
+	}
+	if gf.progress && gf.noProgress {
+		return usageErr("cannot combine --progress/-P with --no-progress")
+	}
+	if gf.progressInterval < progress.MinInterval || gf.progressInterval > progress.MaxInterval {
+		return usageErr("--progress-interval must be between %s and %s (got %s)", progress.MinInterval, progress.MaxInterval, gf.progressInterval)
+	}
+	if gf.statsInterval < 0 {
+		return usageErr("--stats must be >= 0 (got %s)", gf.statsInterval)
 	}
 
 	// Resolve primary level (CLI > GHDRIVE_LOG_LEVEL > NOTICE default).
@@ -172,8 +189,10 @@ func Execute(args []string, streams IOStreams) int {
 	gf := &globalFlags{
 		logFileMaxSize:    logx.DefaultLogFileMaxSize,
 		logFileMaxBackups: logx.DefaultLogFileMaxBackups,
+		progressInterval:  progress.DefaultInterval,
+		statsInterval:     progress.DefaultPlainInterval,
 	}
-	primaryCtx, shutdownCtx, cleanup := signalContexts(streams, false)
+	primaryCtx, shutdownCtx, sigCtrl, cleanup := signalContexts(streams, false)
 	defer cleanup()
 
 	rc := &rootContext{
@@ -181,6 +200,7 @@ func Execute(args []string, streams IOStreams) int {
 		gf:          gf,
 		primaryCtx:  primaryCtx,
 		shutdownCtx: shutdownCtx,
+		sigCtrl:     sigCtrl,
 		logger:      logx.Discard(),
 	}
 	defer func() {
@@ -244,6 +264,11 @@ func newRootCommand(rc *rootContext) *cobra.Command {
 	pf.Var(&byteSizeValue{target: &gf.logFileMaxSize, raw: "50MiB"}, "log-file-max-size", "Max --log-file size before rotation (0 disables)")
 	pf.IntVar(&gf.logFileMaxBackups, "log-file-max-backups", logx.DefaultLogFileMaxBackups, "Number of rotated log backups to keep")
 	pf.BoolVar(&gf.noProgress, "no-progress", false, "Disable progress output")
+	pf.BoolVarP(&gf.progress, "progress", "P", false, "Show live progress bar")
+	pf.DurationVar(&gf.progressInterval, "progress-interval", progress.DefaultInterval, "Progress refresh interval (100ms..10s)")
+	pf.DurationVar(&gf.statsInterval, "stats", progress.DefaultPlainInterval, "Periodic stats log interval on non-TTY (0 = milestones only)")
+	pf.BoolVar(&gf.statsOneLine, "stats-one-line", false, "Start TTY progress in compact single-line mode")
+	pf.BoolVar(&gf.noInteractive, "no-interactive", false, "Disable TTY interactive hotkeys")
 	pf.BoolVarP(&gf.dryRun, "dry-run", "n", false, "Preview side effects without mutating state")
 	pf.BoolVarP(&gf.yes, "yes", "y", false, "Skip interactive confirmation prompts (does not imply --execute)")
 

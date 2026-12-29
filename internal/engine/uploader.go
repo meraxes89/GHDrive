@@ -317,12 +317,13 @@ func (e *Engine) uploadPackGroup(
 		pending = nil
 		pendingMetaEst = 0
 		emit(ProgressEvent{
-			Time:      e.now(),
-			Phase:     "pack",
-			BlobID:    fmt.Sprintf("%x", pr.BlobID[:8]),
-			BytesDone: stats.bytesLogical.Load(),
-			BytesWire: stats.bytesWire.Load(),
-			FilesDone: int(stats.filesDone.Load()),
+			Time:         e.now(),
+			Phase:        "pack",
+			BlobID:       fmt.Sprintf("%x", pr.BlobID[:8]),
+			BytesDone:    stats.bytesLogical.Load(),
+			BytesWire:    stats.bytesWire.Load(),
+			BytesDeduped: stats.bytesSavedDedup.Load(),
+			FilesDone:    int(stats.filesDone.Load()),
 		})
 		return committer.add(ctx, unit)
 	}
@@ -488,13 +489,18 @@ func (e *Engine) uploadStandalone(
 	stats.bytesLogical.Add(updated.Size)
 	stats.filesDone.Add(1)
 	emit(ProgressEvent{
-		Time:        e.now(),
-		Phase:       "upload",
-		LogicalPath: updated.LogicalPath,
-		BlobID:      fmt.Sprintf("%x", sum[:8]),
-		BytesDone:   stats.bytesLogical.Load(),
-		BytesWire:   stats.bytesWire.Load(),
-		FilesDone:   int(stats.filesDone.Load()),
+		Time:           e.now(),
+		Phase:          "upload",
+		LogicalPath:    updated.LogicalPath,
+		BlobID:         fmt.Sprintf("%x", sum[:8]),
+		BytesDone:      stats.bytesLogical.Load(),
+		BytesWire:      stats.bytesWire.Load(),
+		BytesDeduped:   stats.bytesSavedDedup.Load(),
+		FilesDone:      int(stats.filesDone.Load()),
+		ItemID:         updated.LogicalPath,
+		ItemState:      "done",
+		ItemBytesDone:  updated.Size,
+		ItemBytesTotal: updated.Size,
 	})
 	return committer.add(ctx, commitUnit{ops: []manifest.EventOp{op}, blobCount: 1, filesDone: 1})
 }
@@ -665,13 +671,18 @@ func (e *Engine) uploadChunked(
 		saveCheckpoint("uploading")
 
 		emit(ProgressEvent{
-			Time:        e.now(),
-			Phase:       "upload",
-			LogicalPath: updated.LogicalPath,
-			BlobID:      fmt.Sprintf("%x", ci.BlobID[:8]),
-			BytesDone:   stats.bytesLogical.Load() + ci.Offset + ci.Length,
-			BytesWire:   stats.bytesWire.Load(),
-			FilesDone:   int(stats.filesDone.Load()),
+			Time:           e.now(),
+			Phase:          "upload",
+			LogicalPath:    updated.LogicalPath,
+			BlobID:         fmt.Sprintf("%x", ci.BlobID[:8]),
+			BytesDone:      stats.bytesLogical.Load() + ci.Offset + ci.Length,
+			BytesWire:      stats.bytesWire.Load(),
+			BytesDeduped:   stats.bytesSavedDedup.Load(),
+			FilesDone:      int(stats.filesDone.Load()),
+			ItemID:         updated.LogicalPath,
+			ItemState:      "active",
+			ItemBytesDone:  ci.Offset + ci.Length,
+			ItemBytesTotal: updated.Size,
 		})
 	}
 

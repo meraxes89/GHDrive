@@ -63,6 +63,13 @@ func (e *Engine) now() time.Time {
 	return time.Now()
 }
 
+func pauseIfNeeded(ctx context.Context, pauseWait func(context.Context) error) error {
+	if pauseWait == nil {
+		return ctx.Err()
+	}
+	return pauseWait(ctx)
+}
+
 func (e *Engine) makeEmitter(cb func(ProgressEvent)) func(ProgressEvent) {
 	if cb == nil {
 		return func(ProgressEvent) {}
@@ -72,7 +79,7 @@ func (e *Engine) makeEmitter(cb func(ProgressEvent)) func(ProgressEvent) {
 	return func(ev ProgressEvent) {
 		mu.Lock()
 		defer mu.Unlock()
-		immediate := ev.Phase == "sync" || ev.Phase == "done" || ev.Phase == "delete" || ev.Err != ""
+		immediate := ev.Phase == "sync" || ev.Phase == "scan" || ev.Phase == "commit" || ev.Phase == "done" || ev.Phase == "delete" || ev.Err != "" || ev.ItemState == "done" || ev.ItemState == "error"
 		if !immediate && !last.IsZero() && ev.Time.Sub(last) < 100*time.Millisecond {
 			return
 		}
@@ -269,12 +276,27 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 					if uerr != nil {
 						stats.filesFailed.Add(1)
 						addErr(TransferError{Op: "upload", Path: sf.LogicalPath, Cause: uerr})
+						emit(ProgressEvent{
+							Time:         e.now(),
+							Phase:        "upload",
+							LogicalPath:  sf.LogicalPath,
+							BytesDone:    stats.bytesLogical.Load(),
+							BytesWire:    stats.bytesWire.Load(),
+							BytesDeduped: stats.bytesSavedDedup.Load(),
+							FilesDone:    int(stats.filesDone.Load()),
+							ItemID:       sf.LogicalPath,
+							ItemState:    "error",
+							Err:          uerr.Error(),
+						})
 					}
 				}
 			}()
 		}
 	dispatch:
 		for _, sf := range largeWork {
+			if err := pauseIfNeeded(ctx, opts.PauseWait); err != nil {
+				break dispatch
+			}
 			select {
 			case ch <- sf:
 			case <-ctx.Done():
@@ -342,12 +364,14 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 	res.Duration = e.now().Sub(start)
 
 	emit(ProgressEvent{
-		Time:       e.now(),
-		Phase:      "done",
-		BytesDone:  res.BytesLogical,
-		BytesWire:  res.BytesWire,
-		FilesDone:  res.FilesDone,
-		FilesTotal: res.FilesPlanned,
+		Time:         e.now(),
+		Phase:        "done",
+		BytesDone:    res.BytesLogical,
+		BytesWire:    res.BytesWire,
+		BytesDeduped: res.BytesSavedDedup,
+		FilesDone:    res.FilesDone,
+		FilesTotal:   res.FilesPlanned,
+		ErrorsCount:  len(res.Errors),
 	})
 	if finalErr != nil {
 		return res, finalErr
@@ -606,6 +630,9 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 		}
 	dispatchBP:
 		for _, bp := range plan.BlobPlans {
+			if err := pauseIfNeeded(ctx, opts.PauseWait); err != nil {
+				break dispatchBP
+			}
 			select {
 			case ch <- bp:
 			case <-ctx.Done():
@@ -618,6 +645,9 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 
 	// 3. Multi-chunk files with .ghdrive-part resume.
 	for _, t := range plan.ChunkedFiles {
+		if err := pauseIfNeeded(ctx, opts.PauseWait); err != nil {
+			break
+		}
 		if ctx.Err() != nil {
 			break
 		}
@@ -642,12 +672,13 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 	res.Duration = e.now().Sub(start)
 
 	emit(ProgressEvent{
-		Time:       e.now(),
-		Phase:      "done",
-		BytesDone:  res.BytesLogical,
-		BytesWire:  res.BytesWire,
-		FilesDone:  res.FilesDone,
-		FilesTotal: res.FilesPlanned,
+		Time:        e.now(),
+		Phase:       "done",
+		BytesDone:   res.BytesLogical,
+		BytesWire:   res.BytesWire,
+		FilesDone:   res.FilesDone,
+		FilesTotal:  res.FilesPlanned,
+		ErrorsCount: len(res.Errors),
 	})
 	if ctx.Err() != nil {
 		return res, ctx.Err()

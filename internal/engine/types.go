@@ -87,6 +87,7 @@ type PushOptions struct {
 	ShutdownTimeout        time.Duration
 	ShutdownCtx            context.Context
 	OnProgress             func(ProgressEvent)
+	PauseWait              func(context.Context) error
 }
 
 func (o *PushOptions) syncFirst() bool {
@@ -116,6 +117,7 @@ type PullOptions struct {
 	MaxConcurrentPacks int
 	MaxOpenWriters     int
 	OnProgress         func(ProgressEvent)
+	PauseWait          func(context.Context) error
 }
 
 func (o *PullOptions) syncFirst() bool {
@@ -134,18 +136,24 @@ func (o *PullOptions) overwrite() bool {
 
 // ProgressEvent is a throttled, JSON-ready progress update for S8.
 type ProgressEvent struct {
-	Time        time.Time `json:"time"`
-	Phase       string    `json:"phase"`
-	LogicalPath string    `json:"path,omitempty"`
-	BlobID      string    `json:"blob_id,omitempty"`
-	BytesDone   int64     `json:"bytes_done"`
-	BytesTotal  int64     `json:"bytes_total"`
-	BytesWire   int64     `json:"bytes_wire"`
-	FilesDone   int       `json:"files_done"`
-	FilesTotal  int       `json:"files_total"`
-	SpeedBPS    float64   `json:"speed_bps,omitempty"`
-	Message     string    `json:"message,omitempty"`
-	Err         string    `json:"error,omitempty"`
+	Time           time.Time `json:"time"`
+	Phase          string    `json:"phase"`
+	LogicalPath    string    `json:"path,omitempty"`
+	BlobID         string    `json:"blob_id,omitempty"`
+	BytesDone      int64     `json:"bytes_done"`
+	BytesTotal     int64     `json:"bytes_total"`
+	BytesWire      int64     `json:"bytes_wire"`
+	BytesDeduped   int64     `json:"bytes_deduped,omitempty"`
+	FilesDone      int       `json:"files_done"`
+	FilesTotal     int       `json:"files_total"`
+	ErrorsCount    int       `json:"errors_count,omitempty"`
+	ItemID         string    `json:"item_id,omitempty"`
+	ItemState      string    `json:"item_state,omitempty"` // "active" | "done" | "error"
+	ItemBytesDone  int64     `json:"item_bytes_done,omitempty"`
+	ItemBytesTotal int64     `json:"item_bytes_total,omitempty"`
+	SpeedBPS       float64   `json:"speed_bps,omitempty"`
+	Message        string    `json:"message,omitempty"`
+	Err            string    `json:"error,omitempty"`
 }
 
 // TransferResult summarizes a completed Push or Pull run.

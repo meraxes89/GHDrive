@@ -37,10 +37,12 @@ func newPushCmd(rc *rootContext) *cobra.Command {
 				if err := app.Alloc.Init(cmd.Context()); err != nil {
 					return err
 				}
-				pr := newProgressRenderer(rc.streams, rc.gf.jsonOut, rc.gf.quiet, rc.gf.noProgress)
-				opts.OnProgress = pr.OnProgress
+				ph := rc.startTransferProgress()
+				opts.OnProgress = ph.OnProgress
+				opts.PauseWait = ph.pause.Wait
 
 				res, err := app.Engine.Push(cmd.Context(), opts)
+				ph.Close()
 				if err == nil && !opts.DryRun {
 					_ = app.Index.SetState("last_synced_at", time.Now().UTC().Format(time.RFC3339))
 				}
@@ -126,10 +128,12 @@ func newPullCmd(rc *rootContext) *cobra.Command {
 				NeedRemote: true,
 				NeedKey:    true,
 			}, func(app *App) error {
-				pr := newProgressRenderer(rc.streams, rc.gf.jsonOut, rc.gf.quiet, rc.gf.noProgress)
-				opts.OnProgress = pr.OnProgress
+				ph := rc.startTransferProgress()
+				opts.OnProgress = ph.OnProgress
+				opts.PauseWait = ph.pause.Wait
 
 				res, err := app.Engine.Pull(cmd.Context(), opts)
+				ph.Close()
 				if err == nil && !noSync {
 					_ = app.Index.SetState("last_synced_at", time.Now().UTC().Format(time.RFC3339))
 				}

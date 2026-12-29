@@ -5,15 +5,62 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 )
 
-// signalContexts installs a two-stage SIGINT/SIGTERM handler:
-//   - 1st signal cancels primary (triggers S7 grace flush)
-//   - 2nd signal cancels shutdown (aborts grace flush immediately)
-func signalContexts(streams IOStreams, quiet bool) (primary, shutdown context.Context, cleanup func()) {
+// signalController coordinates OS signals (SIGINT/SIGTERM) and interactive key
+// cancels (q / Ctrl+C) through one two-stage shutdown state machine:
+//   - 1st trigger cancels primary (triggers S7 grace flush)
+//   - 2nd trigger cancels shutdown (aborts grace flush immediately)
+type signalController struct {
+	mu      sync.Mutex
+	count   int
+	notify  func(string)
+	streams IOStreams
+	quiet   bool
+
+	primaryCancel  context.CancelFunc
+	shutdownCancel context.CancelFunc
+}
+
+func (sc *signalController) setNotify(fn func(string)) {
+	sc.mu.Lock()
+	sc.notify = fn
+	sc.mu.Unlock()
+}
+
+func (sc *signalController) trigger() {
+	sc.mu.Lock()
+	sc.count++
+	c := sc.count
+	notify := sc.notify
+	sc.mu.Unlock()
+
+	if c == 1 {
+		if !sc.quiet {
+			msg := "interrupted — finishing in-flight commits (press Ctrl+C again to abort)..."
+			if notify != nil {
+				notify(msg)
+			} else {
+				fmt.Fprintf(sc.streams.Err, "\n%s\n", msg)
+			}
+		}
+		sc.primaryCancel()
+	} else {
+		sc.shutdownCancel()
+	}
+}
+
+func signalContexts(streams IOStreams, quiet bool) (primary, shutdown context.Context, ctrl *signalController, cleanup func()) {
 	primary, cancelPrimary := context.WithCancel(context.Background())
 	shutdown, cancelShutdown := context.WithCancel(context.Background())
+	ctrl = &signalController{
+		streams:        streams,
+		quiet:          quiet,
+		primaryCancel:  cancelPrimary,
+		shutdownCancel: cancelShutdown,
+	}
 
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
@@ -21,20 +68,10 @@ func signalContexts(streams IOStreams, quiet bool) (primary, shutdown context.Co
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		count := 0
 		for {
 			select {
 			case <-ch:
-				count++
-				if count == 1 {
-					if !quiet {
-						fmt.Fprintln(streams.Err, "\ninterrupted — finishing in-flight commits (press Ctrl+C again to abort)...")
-					}
-					cancelPrimary()
-				} else {
-					cancelShutdown()
-					return
-				}
+				ctrl.trigger()
 			case <-shutdown.Done():
 				return
 			}
@@ -47,5 +84,5 @@ func signalContexts(streams IOStreams, quiet bool) (primary, shutdown context.Co
 		cancelShutdown()
 		<-done
 	}
-	return primary, shutdown, cleanup
+	return primary, shutdown, ctrl, cleanup
 }
