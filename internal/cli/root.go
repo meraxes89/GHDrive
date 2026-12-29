@@ -274,6 +274,7 @@ func newRootCommand(rc *rootContext) *cobra.Command {
 
 	cmd.AddCommand(
 		newVersionCmd(rc),
+		newSetupCmd(rc),
 		newInitCmd(rc),
 		newDoctorCmd(rc),
 		newSyncCmd(rc),

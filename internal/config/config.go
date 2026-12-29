@@ -46,6 +46,8 @@ type Config struct {
 	DeviceID        string `json:"device_id"`
 	StateDir        string `json:"state_dir"`
 	CacheDir        string `json:"cache_dir"`
+	LocalStore      string `json:"local_store,omitempty"`
+	SourceEnvFile   string `json:"source_env_file,omitempty"`
 	Transfers       int    `json:"transfers"`
 	ChunkSize       int64  `json:"chunk_size"`
 	VolumeMaxAssets int    `json:"volume_max_assets"`
@@ -80,6 +82,7 @@ type LoadOptions struct {
 	DeviceID         string
 	StateDir         string
 	CacheDir         string
+	LocalStore       string
 	Transfers        int
 	ChunkSize        int64
 	VolumeMaxAssets  int
@@ -107,21 +110,31 @@ func Load(opts LoadOptions) (Config, error) {
 	fileVars := map[string]string{}
 	envPath := opts.EnvFile
 	explicitEnv := envPath != ""
+	var sourceEnvFile string
 	if envPath == "" {
-		envPath = DefaultEnvFile
+		if _, statErr := os.Stat(DefaultEnvFile); statErr == nil {
+			envPath = DefaultEnvFile
+		} else if defCfg, dErr := DefaultConfigFilePath(); dErr == nil {
+			if _, statErr := os.Stat(defCfg); statErr == nil {
+				envPath = defCfg
+			}
+		}
 	}
 
-	parsed, err := ParseDotEnvWithOptions(envPath, opts.StrictFilePerms, opts.WarnFunc)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			if explicitEnv {
-				return Config{}, fmt.Errorf("%w: %q", ErrEnvFileNotFound, envPath)
+	if envPath != "" {
+		parsed, err := ParseDotEnvWithOptions(envPath, opts.StrictFilePerms, opts.WarnFunc)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				if explicitEnv {
+					return Config{}, fmt.Errorf("%w: %q", ErrEnvFileNotFound, envPath)
+				}
+			} else {
+				return Config{}, fmt.Errorf("load env file %q: %w", envPath, err)
 			}
 		} else {
-			return Config{}, fmt.Errorf("load env file %q: %w", envPath, err)
+			fileVars = parsed
+			sourceEnvFile = envPath
 		}
-	} else {
-		fileVars = parsed
 	}
 
 	lookup := func(name string) string {
@@ -158,6 +171,8 @@ func Load(opts LoadOptions) (Config, error) {
 		DeviceID:          firstNonEmpty(opts.DeviceID, lookup("GHDRIVE_DEVICE_ID")),
 		StateDir:          firstNonEmpty(opts.StateDir, lookup("GHDRIVE_STATE_DIR")),
 		CacheDir:          firstNonEmpty(opts.CacheDir, lookup("GHDRIVE_CACHE_DIR")),
+		LocalStore:        firstNonEmpty(opts.LocalStore, lookup("GHDRIVE_LOCAL_STORE")),
+		SourceEnvFile:     sourceEnvFile,
 		Transfers:         DefaultTransfers,
 		ChunkSize:         DefaultChunkSize,
 		VolumeMaxAssets:   DefaultVolumeMaxAssets,

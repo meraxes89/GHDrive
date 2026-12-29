@@ -2,6 +2,8 @@
 
 This guide takes you from zero to your first real encrypted backup on GitHub. It supports **Linux**, **Windows**, and **Android (Termux)**.
 
+> **Easiest way to set up:** Once installed, run **`ghdrive setup`** from any folder. It guides you step by step (local sandbox, new GitHub vault, or second device), checks your token and passphrase *before* saving anything, and writes a private `0600` config file (`~/.config/ghdrive/config.env` on Linux/Termux, `%APPDATA%\ghdrive\config.env` on Windows) so GHDrive works from every directory. The manual steps below are great if you prefer scripting or setting up `.env.local` yourself.
+
 > **Haven't tried GHDrive locally yet?** You can run the 2-minute no-GitHub tryout in [README.md](README.md) first.
 
 ---

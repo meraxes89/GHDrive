@@ -92,6 +92,9 @@ ghdrive --local-store ./test-vault init      # Offline sandbox (no GitHub needed
 ghdrive status --json                        # Machine-readable JSON/NDJSON on stdout
 ghdrive --key-stdin status                   # Read passphrase from stdin
 ghdrive --env /path/to/.env.local status     # Use a custom config file
+ghdrive setup                                # Interactive setup wizard / lifecycle menu
+ghdrive setup --show                         # Redacted summary of active config
+ghdrive setup --rotate-token                 # Verify and update GHDRIVE_TOKEN only
 ghdrive -P push ./docs docs                  # Force live progress bar (hotkeys: p/v/d/?/q)
 ghdrive --stats-one-line push ./docs docs    # Compact single-line TTY progress
 ghdrive --stats 30s push ./docs docs         # Non-TTY periodic progress every 30s (0 = milestones)

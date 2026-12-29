@@ -170,8 +170,12 @@ func (rc *rootContext) buildApp(ctx context.Context, prof appProfile) (*App, err
 
 	// 2. Open remote BlobStore if needed.
 	if prof.NeedRemote {
-		if gf.localStore != "" {
-			abs, err := filepath.Abs(gf.localStore)
+		localDir := gf.localStore
+		if localDir == "" {
+			localDir = cfg.LocalStore
+		}
+		if localDir != "" {
+			abs, err := filepath.Abs(localDir)
 			if err != nil {
 				return nil, err
 			}
@@ -334,6 +338,12 @@ func (rc *rootContext) loadScopedConfig(prof appProfile) (config.Config, error) 
 	cfg, err := config.Load(opts)
 	if err == nil {
 		return cfg, nil
+	}
+	// Surface friendly cold-start hint on interactive TTY when no config exists.
+	if (prof.NeedRemote || prof.NeedKey) && rc.streams.IsTTYErr && !gf.jsonOut && !gf.quiet {
+		if errors.Is(err, config.ErrMissingRequired) {
+			fmt.Fprintln(rc.streams.Err, "hint: Run 'ghdrive setup' to configure GHDrive.")
+		}
 	}
 	if !prof.NeedRemote && !prof.NeedKey {
 		home, _ := os.UserHomeDir()

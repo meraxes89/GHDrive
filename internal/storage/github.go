@@ -181,28 +181,53 @@ func (s *GitHubReleaseStore) Capabilities() Capabilities {
 	}
 }
 
-func (s *GitHubReleaseStore) VerifyAccess(ctx context.Context) error {
+// RepoInfo holds read-only repository visibility and permission metadata.
+type RepoInfo struct {
+	Private  bool
+	Archived bool
+	CanPush  bool
+}
+
+// InspectRepo fetches repository visibility, archive status, and push permission.
+func (s *GitHubReleaseStore) InspectRepo(ctx context.Context) (RepoInfo, error) {
 	endpoint := fmt.Sprintf("%s/repos/%s/%s", s.apiBase, url.PathEscape(s.owner), url.PathEscape(s.repo))
 	resp, body, err := s.doAPI(ctx, laneRead, http.MethodGet, endpoint, nil, "application/vnd.github+json")
 	if err != nil {
-		return err
+		return RepoInfo{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return mapHTTPStatus(resp.StatusCode, body)
+		return RepoInfo{}, mapHTTPStatus(resp.StatusCode, body)
 	}
 	var repo struct {
+		Private     bool `json:"private"`
 		Archived    bool `json:"archived"`
 		Permissions *struct {
 			Push bool `json:"push"`
 		} `json:"permissions"`
 	}
 	if err := json.Unmarshal(body, &repo); err != nil {
-		return fmt.Errorf("decode repo info: %w", err)
+		return RepoInfo{}, fmt.Errorf("decode repo info: %w", err)
 	}
-	if repo.Archived {
+	canPush := true
+	if repo.Permissions != nil {
+		canPush = repo.Permissions.Push
+	}
+	return RepoInfo{
+		Private:  repo.Private,
+		Archived: repo.Archived,
+		CanPush:  canPush,
+	}, nil
+}
+
+func (s *GitHubReleaseStore) VerifyAccess(ctx context.Context) error {
+	info, err := s.InspectRepo(ctx)
+	if err != nil {
+		return err
+	}
+	if info.Archived {
 		return fmt.Errorf("%w: repository %s/%s is archived", ErrUnauthorized, s.owner, s.repo)
 	}
-	if repo.Permissions != nil && !repo.Permissions.Push {
+	if !info.CanPush {
 		return fmt.Errorf("%w: token lacks push permission on %s/%s", ErrUnauthorized, s.owner, s.repo)
 	}
 	return nil
