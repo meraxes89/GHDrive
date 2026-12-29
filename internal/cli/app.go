@@ -1,0 +1,362 @@
+package cli
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/meraxes89/GHDrive/internal/config"
+	"github.com/meraxes89/GHDrive/internal/crypto"
+	"github.com/meraxes89/GHDrive/internal/engine"
+	"github.com/meraxes89/GHDrive/internal/manifest"
+	"github.com/meraxes89/GHDrive/internal/pack"
+	"github.com/meraxes89/GHDrive/internal/storage"
+	"github.com/meraxes89/GHDrive/internal/volume"
+)
+
+type appProfile struct {
+	NeedRemote bool
+	NeedKey    bool
+	InitVault  bool // True only for `ghdrive init` (skips OpenVault & allows confirming passphrase)
+	ReadOnlyDB bool
+}
+
+// App bundles initialized S1–S7 runtime components with deterministic Close().
+type App struct {
+	Config   config.Config
+	Store    storage.BlobStore
+	Keyring  *crypto.Keyring
+	Vault    manifest.VaultHeader
+	Index    *manifest.Index
+	Manifest *manifest.Manager
+	Alloc    *volume.Allocator
+	Engine   *engine.Engine
+	StateDir string
+	CacheDir string
+}
+
+// Close deterministically zeroes keys, closes SQLite, and closes the BlobStore.
+func (a *App) Close() {
+	if a == nil {
+		return
+	}
+	if a.Keyring != nil {
+		a.Keyring.Close()
+		a.Keyring = nil
+	}
+	if a.Index != nil {
+		_ = a.Index.Close()
+		a.Index = nil
+	}
+	if a.Store != nil {
+		_ = a.Store.Close()
+		a.Store = nil
+	}
+}
+
+// SyncGuarded runs S7's pull-before-outbox-flush protocol across all mutating commands.
+func (a *App) SyncGuarded(ctx context.Context, recoverOutbox bool) (manifest.SyncResult, error) {
+	sr, err := a.Manifest.SyncPull(ctx)
+	if err != nil {
+		return sr, err
+	}
+	pending, err := a.Index.ListOutbox()
+	if err != nil {
+		return sr, err
+	}
+	for _, rec := range pending {
+		enc, rerr := os.ReadFile(rec.EncPath)
+		if rerr != nil {
+			return sr, fmt.Errorf("%w: read outbox %s: %v", engine.ErrOutboxBlobRetired, rec.AssetName, rerr)
+		}
+		plain, derr := manifest.DecryptMetaBlob(a.Keyring, "meta", rec.AssetName, enc, manifest.MaxEventPlainBytes)
+		if derr != nil {
+			return sr, fmt.Errorf("%w: decrypt outbox %s: %v", engine.ErrOutboxBlobRetired, rec.AssetName, derr)
+		}
+		ev, derr := manifest.DecodeEvent(plain)
+		if derr != nil {
+			return sr, fmt.Errorf("%w: decode outbox %s: %v", engine.ErrOutboxBlobRetired, rec.AssetName, derr)
+		}
+		for _, op := range ev.Ops {
+			if op.Kind != manifest.OpPut && op.Kind != manifest.OpMove {
+				continue
+			}
+			for _, ref := range op.Refs {
+				locs, lerr := a.Index.GetBlobLocations(ref.BlobID)
+				if lerr != nil {
+					return sr, lerr
+				}
+				hasLive, hasNonLive := false, false
+				for _, loc := range locs {
+					if loc.GCState == manifest.BlobGCLive {
+						hasLive = true
+					} else {
+						hasNonLive = true
+					}
+				}
+				if hasNonLive && !hasLive {
+					_, herr := a.Store.Head(ctx, rec.ReleaseTag, rec.AssetName)
+					if herr == nil {
+						_ = a.Manifest.MarkOutboxUploadedRemote(rec)
+						return sr, fmt.Errorf("%w: seq %d references retired/deleted blob", engine.ErrOutboxBlobRetired, rec.Seq)
+					}
+					if errors.Is(herr, storage.ErrNotFound) && recoverOutbox {
+						if rerr := a.Manifest.ReplaceOutboxWithNoop(ctx, rec.Seq); rerr != nil {
+							return sr, rerr
+						}
+						sr.Warnings = append(sr.Warnings, fmt.Sprintf("replaced outbox seq %d with OpNoop", rec.Seq))
+						break
+					}
+					return sr, fmt.Errorf("%w: seq %d references retired/deleted blob", engine.ErrOutboxBlobRetired, rec.Seq)
+				}
+			}
+		}
+	}
+	pushed, err := a.Manifest.FlushOutbox(ctx)
+	if err != nil {
+		return sr, err
+	}
+	sr.EventsPushed = pushed
+	return sr, nil
+}
+
+// runWithApp constructs App, guarantees app.Close() via defer even on RunE error,
+// and executes fn.
+func (rc *rootContext) runWithApp(ctx context.Context, prof appProfile, fn func(*App) error) error {
+	app, err := rc.buildApp(ctx, prof)
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	return fn(app)
+}
+
+func (rc *rootContext) buildApp(ctx context.Context, prof appProfile) (*App, error) {
+	gf := rc.gf
+	app := &App{}
+
+	// 1. Resolve Config (scoped so offline / --local-store runs don't demand GHDRIVE_TOKEN).
+	cfg, err := rc.loadScopedConfig(prof)
+	if err != nil {
+		return nil, err
+	}
+	app.Config = cfg
+	app.StateDir = cfg.RepoStateDir()
+	app.CacheDir = cfg.RepoCacheDir()
+	if gf.stateDir != "" {
+		app.StateDir = gf.stateDir
+	}
+	if gf.cacheDir != "" {
+		app.CacheDir = gf.cacheDir
+	}
+
+	// 2. Open remote BlobStore if needed.
+	if prof.NeedRemote {
+		if gf.localStore != "" {
+			abs, err := filepath.Abs(gf.localStore)
+			if err != nil {
+				return nil, err
+			}
+			st, err := storage.NewLocalFSStore(abs, storage.LocalFSOptions{})
+			if err != nil {
+				return nil, err
+			}
+			app.Store = st
+		} else {
+			gh, err := storage.NewGitHubReleaseStore(cfg, storage.GitHubOptions{})
+			if err != nil {
+				return nil, err
+			}
+			app.Store = gh
+		}
+	}
+
+	// 3. Acquire passphrase and open/validate Vault if NeedKey && !InitVault.
+	if prof.NeedKey && !prof.InitVault {
+		pw, err := rc.acquirePassphrase(cfg, false)
+		if err != nil {
+			app.Close()
+			return nil, err
+		}
+		defer zeroBytes(pw)
+		if app.Store == nil {
+			app.Close()
+			return nil, usageErr("remote store required to unlock vault")
+		}
+		vh, kr, err := manifest.OpenVault(ctx, app.Store, pw)
+		if err != nil {
+			app.Close()
+			return nil, err
+		}
+		app.Vault = vh
+		app.Keyring = kr
+	}
+
+	// 4. Open SQLite Index.
+	if !prof.InitVault {
+		idx, err := manifest.OpenIndex(app.StateDir)
+		if err != nil {
+			app.Close()
+			return nil, err
+		}
+		app.Index = idx
+
+		// Vault pinning check (prevents mixing index.db across different vaults).
+		if app.Vault.VaultID != "" {
+			pinned, ok, perr := idx.GetState("vault_id")
+			if perr == nil {
+				if ok && pinned != "" && pinned != app.Vault.VaultID {
+					app.Close()
+					return nil, fmt.Errorf("%w: local=%s remote=%s", ErrVaultMismatch, pinned, app.Vault.VaultID)
+				}
+				if !ok || pinned == "" {
+					_ = idx.SetState("vault_id", app.Vault.VaultID)
+				}
+			}
+		}
+	}
+
+	// 5. Build Manifest Manager, Allocator, and Engine when remote is present.
+	if app.Store != nil && app.Index != nil {
+		app.Manifest = &manifest.Manager{
+			Store:          app.Store,
+			Keyring:        app.Keyring,
+			Index:          app.Index,
+			StateDir:       app.StateDir,
+			DeviceID:       cfg.DeviceID,
+			VolumeMaxAsset: cfg.VolumeMaxAssets,
+		}
+		if app.Keyring != nil {
+			alloc, err := volume.NewAllocator(app.Store, volume.AllocatorConfig{
+				DeviceID: cfg.DeviceID,
+				SoftCap:  cfg.VolumeMaxAssets,
+			})
+			if err != nil {
+				app.Close()
+				return nil, err
+			}
+			app.Alloc = alloc
+
+			po := pack.DefaultOptions()
+			po.TempDir = app.CacheDir
+			cfgCopy := cfg
+			cfgCopy.StateDir = app.StateDir
+			cfgCopy.CacheDir = app.CacheDir
+			eng, err := engine.NewEngine(engine.EngineDeps{
+				Config:   &cfgCopy,
+				Keyring:  app.Keyring,
+				Store:    app.Store,
+				Manifest: app.Manifest,
+				Alloc:    app.Alloc,
+				PackOpts: po,
+			})
+			if err != nil {
+				app.Close()
+				return nil, err
+			}
+			app.Engine = eng
+		}
+	}
+
+	return app, nil
+}
+
+func (rc *rootContext) loadScopedConfig(prof appProfile) (config.Config, error) {
+	gf := rc.gf
+	opts := config.LoadOptions{
+		EnvFile:          gf.envFile,
+		Repo:             gf.repo,
+		StateDir:         gf.stateDir,
+		CacheDir:         gf.cacheDir,
+		GitHubAPIBase:    gf.apiURL,
+		GitHubUploadBase: gf.uploadURL,
+		WarnFunc: func(msg string) {
+			if !gf.quiet {
+				fmt.Fprintf(rc.streams.Err, "warning: %s\n", msg)
+			}
+		},
+	}
+
+	// Deterministic isolated RepoKey for --local-store so two local stores never collide.
+	if gf.localStore != "" {
+		abs, err := filepath.Abs(gf.localStore)
+		if err != nil {
+			return config.Config{}, err
+		}
+		sum := sha256.Sum256([]byte(abs))
+		repoName := "local-" + hex.EncodeToString(sum[:6])
+		opts.Repo = "local/" + repoName
+		if os.Getenv("GHDRIVE_TOKEN") == "" {
+			opts.Token = "local-unused-token"
+		}
+		if opts.Key == "" && os.Getenv("GHDRIVE_KEY") == "" {
+			opts.Key = "local-unused-placeholder"
+		}
+		cfg, err := config.Load(opts)
+		if err != nil {
+			return config.Config{}, err
+		}
+		// Only keep Key if user actually supplied one via env/file; otherwise clear placeholder.
+		if os.Getenv("GHDRIVE_KEY") == "" && os.Getenv("GHDRIVE_KEY_FILE") == "" {
+			cfg.Key = config.Secret{}
+		}
+		return cfg, nil
+	}
+
+	// For fully offline local-index commands when no GHDRIVE_REPO is set, try full Load first
+	// and fall back cleanly to local-only paths if credentials are missing.
+	cfg, err := config.Load(opts)
+	if err == nil {
+		return cfg, nil
+	}
+	if !prof.NeedRemote && !prof.NeedKey {
+		home, _ := os.UserHomeDir()
+		st := gf.stateDir
+		if st == "" {
+			st = filepath.Join(home, ".local", "state", "ghdrive")
+		}
+		ca := gf.cacheDir
+		if ca == "" {
+			ca = filepath.Join(home, ".cache", "ghdrive")
+		}
+		return config.Config{
+			StateDir:        st,
+			CacheDir:        ca,
+			VolumeMaxAssets: config.DefaultVolumeMaxAssets,
+		}, nil
+	}
+	return config.Config{}, err
+}
+
+func (rc *rootContext) acquirePassphrase(cfg config.Config, confirm bool) ([]byte, error) {
+	if !rc.gf.keyStdin && !cfg.Key.IsEmpty() {
+		raw := []byte(cfg.Key.Expose())
+		out := make([]byte, len(raw))
+		copy(out, raw)
+		return out, nil
+	}
+	return readPassphrase(rc.streams, "Passphrase: ", rc.gf.keyStdin, confirm)
+}
+
+func (rc *rootContext) warnStaleIfNeeded(idx *manifest.Index, didSync bool) {
+	if didSync || rc.gf.quiet || rc.gf.jsonOut || idx == nil {
+		return
+	}
+	raw, ok, err := idx.GetState("last_synced_at")
+	if err != nil || !ok || raw == "" {
+		fmt.Fprintln(rc.streams.Err, "note: showing local cache (never synced); pass --sync to refresh")
+		return
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return
+	}
+	if time.Since(t) > 15*time.Minute {
+		fmt.Fprintf(rc.streams.Err, "note: local cache last synced %s ago; pass --sync to refresh\n", time.Since(t).Round(time.Minute))
+	}
+}

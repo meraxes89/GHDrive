@@ -1,0 +1,192 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/meraxes89/GHDrive/internal/engine"
+	"github.com/spf13/cobra"
+)
+
+func newPushCmd(rc *rootContext) *cobra.Command {
+	var opts engine.PushOptions
+	var rules []engine.FilterRule
+	var commitBytes, maxRAM, maxStaging int64
+
+	cmd := &cobra.Command{
+		Use:   "push <local-path> [remote-prefix]",
+		Short: "Encrypt and upload local files to GHDrive",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.LocalRoot = args[0]
+			if len(args) == 2 {
+				opts.RemotePrefix = normalizeCLIRemoteRoot(args[1])
+			}
+			opts.DryRun = rc.gf.dryRun
+			opts.Filters = rules
+			opts.CommitEveryBytes = commitBytes
+			opts.MaxRAMBuffer = maxRAM
+			opts.MaxStagingDiskBytes = maxStaging
+			opts.ShutdownCtx = rc.shutdownCtx
+
+			return rc.runWithApp(cmd.Context(), appProfile{
+				NeedRemote: true,
+				NeedKey:    true,
+			}, func(app *App) error {
+				if err := app.Alloc.Init(cmd.Context()); err != nil {
+					return err
+				}
+				pr := newProgressRenderer(rc.streams, rc.gf.jsonOut, rc.gf.quiet, rc.gf.noProgress)
+				opts.OnProgress = pr.OnProgress
+
+				res, err := app.Engine.Push(cmd.Context(), opts)
+				if err == nil && !opts.DryRun {
+					_ = app.Index.SetState("last_synced_at", time.Now().UTC().Format(time.RFC3339))
+				}
+				if rc.gf.jsonOut {
+					_ = writeNDJSON(rc.streams.Out, map[string]any{
+						"type":   "result",
+						"result": res,
+					})
+				} else {
+					prefix := ""
+					if res.DryRun {
+						prefix = "[dry-run] "
+					}
+					fmt.Fprintf(rc.streams.Out, "%sPush: scanned=%d planned=%d skipped=%d done=%d deleted=%d failed=%d blobs_up=%d dedup=%d logical=%s wire=%s\n",
+						prefix, res.FilesScanned, res.FilesPlanned, res.FilesSkipped, res.FilesDone,
+						res.FilesDeleted, res.FilesFailed, res.BlobsUploaded, res.BlobsDeduped,
+						formatBytes(res.BytesLogical), formatBytes(res.BytesWire))
+					for _, w := range res.Warnings {
+						fmt.Fprintf(rc.streams.Err, "warning: %s\n", w)
+					}
+					for _, te := range res.Errors {
+						fmt.Fprintf(rc.streams.Err, "error: %s\n", te.Error())
+					}
+				}
+				if err != nil {
+					return err
+				}
+				if len(res.Errors) > 0 {
+					return fmt.Errorf("push completed with %d error(s)", len(res.Errors))
+				}
+				return nil
+			})
+		},
+	}
+
+	f := cmd.Flags()
+	f.BoolVar(&opts.DeleteRemote, "delete", false, "Delete remote files absent locally (deferred barrier)")
+	f.BoolVar(&opts.DeleteExcluded, "delete-excluded", false, "Allow --delete to remove ignored/excluded remote files")
+	f.IntVar(&opts.MaxDelete, "max-delete", engine.DefaultMaxDelete, "Maximum remote deletions (-1 unlimited)")
+	f.BoolVar(&opts.AllowEmptyRootDelete, "allow-empty-root-delete", false, "Allow --delete when LocalRoot has 0 files")
+	f.BoolVar(&opts.AllowDeleteOnScanError, "allow-delete-on-scan-error", false, "Allow --delete despite scan errors")
+	f.BoolVar(&opts.NoIgnore, "no-ignore", false, "Disable .ghdriveignore")
+	f.BoolVar(&opts.CreateEmptyDirs, "create-empty-dirs", false, "Record explicit entries for empty directories")
+	f.BoolVar(&opts.ChecksumDiff, "checksum", false, "Compare keyed BLAKE3 hash instead of size/mtime")
+	f.BoolVar(&opts.SizeOnly, "size-only", false, "Skip files with matching size regardless of mtime")
+	f.DurationVar(&opts.MtimeTolerance, "mtime-tolerance", 0, "Allowed mtime difference for fast-path diff")
+	f.BoolVar(&opts.VerifyDedup, "verify-dedup", false, "Confirm deduplicated blobs via store.Head")
+	f.BoolVar(&opts.RecoverOutbox, "recover-outbox", false, "Replace un-uploaded retired outbox seq with OpNoop")
+	f.IntVar(&opts.UploadWorkers, "workers", engine.DefaultUploadWorkers, "Concurrent upload workers")
+	f.IntVar(&opts.CommitEveryBlob, "commit-every-blobs", engine.DefaultCommitEveryBlob, "Commit checkpoint every N blobs")
+	f.IntVar(&opts.CommitEveryOps, "commit-every-ops", engine.DefaultCommitEveryOps, "Commit checkpoint every N ops")
+	f.Var(&byteSizeValue{target: &commitBytes}, "commit-every-bytes", "Commit checkpoint every N metadata bytes")
+	f.DurationVar(&opts.CommitEveryTime, "commit-every-time", engine.DefaultCommitEveryTime, "Commit checkpoint interval")
+	f.Var(&byteSizeValue{target: &maxRAM}, "max-ram-buffer", "RAM limit per encrypted staging buffer")
+	f.Var(&byteSizeValue{target: &maxStaging}, "max-staging-disk", "Maximum total staging disk bytes")
+	f.Var(&orderedFilterValue{rules: &rules, mode: "include"}, "include", "Include glob pattern (ordered)")
+	f.Var(&orderedFilterValue{rules: &rules, mode: "exclude"}, "exclude", "Exclude glob pattern (ordered)")
+	f.Var(&orderedFilterValue{rules: &rules, mode: "filter"}, "filter", "Ordered filter rule ('+ <glob>' or '- <glob>')")
+	return cmd
+}
+
+func newPullCmd(rc *rootContext) *cobra.Command {
+	var opts engine.PullOptions
+	var rules []engine.FilterRule
+	var noOverwrite bool
+	var noSync bool
+	var mergeGap int64
+
+	cmd := &cobra.Command{
+		Use:   "pull <remote-prefix> <local-dir>",
+		Short: "Download, verify, and decrypt files from GHDrive (use \"\" or . for root)",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.RemotePrefix = normalizeCLIRemoteRoot(args[0])
+			opts.LocalRoot = args[1]
+			opts.DryRun = rc.gf.dryRun
+			opts.SyncFirst = engine.BoolPtr(!noSync)
+			opts.Overwrite = engine.BoolPtr(!noOverwrite)
+			opts.Filters = rules
+			opts.RangeMergeGap = mergeGap
+
+			return rc.runWithApp(cmd.Context(), appProfile{
+				NeedRemote: true,
+				NeedKey:    true,
+			}, func(app *App) error {
+				pr := newProgressRenderer(rc.streams, rc.gf.jsonOut, rc.gf.quiet, rc.gf.noProgress)
+				opts.OnProgress = pr.OnProgress
+
+				res, err := app.Engine.Pull(cmd.Context(), opts)
+				if err == nil && !noSync {
+					_ = app.Index.SetState("last_synced_at", time.Now().UTC().Format(time.RFC3339))
+				}
+				if rc.gf.jsonOut {
+					_ = writeNDJSON(rc.streams.Out, map[string]any{
+						"type":   "result",
+						"result": res,
+					})
+				} else {
+					prefix := ""
+					if res.DryRun {
+						prefix = "[dry-run] "
+					}
+					fmt.Fprintf(rc.streams.Out, "%sPull: scanned=%d planned=%d skipped=%d done=%d failed=%d blobs=%d ranges=%d logical=%s wire=%s\n",
+						prefix, res.FilesScanned, res.FilesPlanned, res.FilesSkipped, res.FilesDone,
+						res.FilesFailed, res.BlobsDownloaded, res.RangeRequests,
+						formatBytes(res.BytesLogical), formatBytes(res.BytesWire))
+					for _, w := range res.Warnings {
+						fmt.Fprintf(rc.streams.Err, "warning: %s\n", w)
+					}
+					for _, te := range res.Errors {
+						fmt.Fprintf(rc.streams.Err, "error: %s\n", te.Error())
+					}
+				}
+				if err != nil {
+					return err
+				}
+				if len(res.Errors) > 0 {
+					return fmt.Errorf("pull completed with %d error(s)", len(res.Errors))
+				}
+				return nil
+			})
+		},
+	}
+
+	f := cmd.Flags()
+	f.BoolVar(&noSync, "no-sync", false, "Skip remote sync before pulling")
+	f.BoolVar(&opts.ChecksumVerify, "checksum", false, "Verify existing local files by keyed BLAKE3")
+	f.BoolVar(&opts.SizeOnly, "size-only", false, "Skip files with matching size regardless of mtime")
+	f.DurationVar(&opts.MtimeTolerance, "mtime-tolerance", 0, "Allowed mtime difference for fast-path skip")
+	f.BoolVar(&noOverwrite, "no-overwrite", false, "Skip differing existing local files")
+	f.IntVar(&opts.DownloadWorkers, "workers", engine.DefaultDownloadWorkers, "Concurrent download workers")
+	f.Float64Var(&opts.CoalesceRatio, "coalesce-ratio", engine.DefaultCoalesceRatio, "Frame-aligned wire ratio threshold for full-blob fetch")
+	f.IntVar(&opts.CoalesceMinEntries, "coalesce-min", engine.DefaultCoalesceMinEntry, "Entry count threshold for full-blob fetch")
+	f.IntVar(&opts.MaxRangeRequests, "max-range-requests", engine.DefaultMaxRangeRequests, "Max merged HTTP Range requests per blob")
+	f.Var(&byteSizeValue{target: &mergeGap}, "range-merge-gap", "Max gap to merge adjacent frame ranges")
+	f.IntVar(&opts.MaxOpenWriters, "max-open-writers", engine.DefaultMaxOpenWriters, "Max concurrent open temp writers per pack")
+	f.Var(&orderedFilterValue{rules: &rules, mode: "include"}, "include", "Include glob pattern (ordered)")
+	f.Var(&orderedFilterValue{rules: &rules, mode: "exclude"}, "exclude", "Exclude glob pattern (ordered)")
+	f.Var(&orderedFilterValue{rules: &rules, mode: "filter"}, "filter", "Ordered filter rule ('+ <glob>' or '- <glob>')")
+	return cmd
+}
+
+func normalizeCLIRemoteRoot(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\\", "/"))
+	if s == "" || s == "/" || s == "." {
+		return ""
+	}
+	return strings.Trim(s, "/")
+}
