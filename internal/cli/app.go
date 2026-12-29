@@ -146,6 +146,19 @@ func (rc *rootContext) buildApp(ctx context.Context, prof appProfile) (*App, err
 		return nil, err
 	}
 	app.Config = cfg
+	// Register sensitive credential values for pre-serialization redaction and zero temp copies.
+	if rc.logCore != nil {
+		if !cfg.Token.IsEmpty() {
+			tb := []byte(cfg.Token.Expose())
+			rc.logCore.RegisterSecret(tb)
+			zeroBytes(tb)
+		}
+		if !cfg.Key.IsEmpty() {
+			kb := []byte(cfg.Key.Expose())
+			rc.logCore.RegisterSecret(kb)
+			zeroBytes(kb)
+		}
+	}
 	app.StateDir = cfg.RepoStateDir()
 	app.CacheDir = cfg.RepoCacheDir()
 	if gf.stateDir != "" {
@@ -168,7 +181,9 @@ func (rc *rootContext) buildApp(ctx context.Context, prof appProfile) (*App, err
 			}
 			app.Store = st
 		} else {
-			gh, err := storage.NewGitHubReleaseStore(cfg, storage.GitHubOptions{})
+			gh, err := storage.NewGitHubReleaseStore(cfg, storage.GitHubOptions{
+				Logger: rc.logger,
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -184,6 +199,9 @@ func (rc *rootContext) buildApp(ctx context.Context, prof appProfile) (*App, err
 			return nil, err
 		}
 		defer zeroBytes(pw)
+		if rc.logCore != nil && len(pw) > 0 {
+			rc.logCore.RegisterSecret(pw)
+		}
 		if app.Store == nil {
 			app.Close()
 			return nil, usageErr("remote store required to unlock vault")
@@ -230,11 +248,13 @@ func (rc *rootContext) buildApp(ctx context.Context, prof appProfile) (*App, err
 			StateDir:       app.StateDir,
 			DeviceID:       cfg.DeviceID,
 			VolumeMaxAsset: cfg.VolumeMaxAssets,
+			Logger:         rc.logger.With("component", "manifest"),
 		}
 		if app.Keyring != nil {
 			alloc, err := volume.NewAllocator(app.Store, volume.AllocatorConfig{
 				DeviceID: cfg.DeviceID,
 				SoftCap:  cfg.VolumeMaxAssets,
+				Logger:   rc.logger,
 			})
 			if err != nil {
 				app.Close()
@@ -254,6 +274,7 @@ func (rc *rootContext) buildApp(ctx context.Context, prof appProfile) (*App, err
 				Manifest: app.Manifest,
 				Alloc:    app.Alloc,
 				PackOpts: po,
+				Logger:   rc.logger,
 			})
 			if err != nil {
 				app.Close()

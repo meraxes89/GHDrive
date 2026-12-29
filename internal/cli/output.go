@@ -4,26 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 	"sync"
-	"unicode"
 
 	"github.com/meraxes89/GHDrive/internal/engine"
+	"github.com/meraxes89/GHDrive/internal/logx"
 )
 
-// sanitizeDisplay escapes ASCII/C1 control runes in untrusted filenames so they
-// cannot inject ANSI escape sequences into a user's terminal.
+// sanitizeDisplay escapes ASCII/C1 control runes and Unicode bidi overrides.
 func sanitizeDisplay(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || unicode.IsControl(r) {
-			fmt.Fprintf(&b, "\\x%02x", r)
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
+	return logx.SanitizeDisplay(s)
 }
 
 func formatBytes(n int64) string {

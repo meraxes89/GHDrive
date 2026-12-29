@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -28,6 +29,14 @@ type Manager struct {
 	VolumeMaxAsset int // Soft cap per meta-* release (defaults to 950)
 	MaxClockDrift  time.Duration
 	Now            func() time.Time
+	Logger         *slog.Logger
+}
+
+func (m *Manager) log() *slog.Logger {
+	if m.Logger != nil {
+		return m.Logger
+	}
+	return slog.New(slog.DiscardHandler)
 }
 
 func (m *Manager) now() time.Time {

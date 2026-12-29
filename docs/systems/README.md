@@ -16,7 +16,7 @@ Locked v2 engineering specifications for every GHDrive subsystem, ordered from t
 | **S5** | [s5-manifest-index.md](s5-manifest-index.md) | `internal/manifest` | Locked v2 (Implemented) | Pure-Go SQLite (`v3`), HLC, `SeqSet`, `GHM1` TLV + gzip, `meta-vault`, `manifest.lock`, durable outbox & sync |
 | **S6** | [s6-volume-gc.md](s6-volume-gc.md) | `internal/volume` | Locked v2 (Implemented) | Lock-free-I/O volume allocator (`vol-<devID>-NNNNN`), two-phase dry-run-first GC, `fsck` / `--deep`, `repair`, `status` |
 | **S7** | [s7-transfer-engine.md](s7-transfer-engine.md) | `internal/engine` | Locked v2 (Implemented) | `SyncPull → OutboxGuard → FlushOutbox`, `GHC1` checkpoints, `TempBuffer`, `os.Root` containment, frame-aligned coalescing, `.ghdrive-part` resume |
-| **S8** | [s8-cli-surface.md](s8-cli-surface.md) | `internal/cli`, `cmd/ghdrive` | Locked v2 (Implemented) | Cobra CLI, deterministic exit codes (`0/1/2/3/4/5/130`), two-stage signals, typed NDJSON, `vault_id` pinning |
+| **S8** | [s8-cli-surface.md](s8-cli-surface.md) | `internal/cli`, `internal/logx`, `cmd/ghdrive` | Locked v2 (Implemented) | Cobra CLI, deterministic exit codes (`0/1/2/3/4/5/130`), two-stage signals, typed NDJSON, `vault_id` pinning, stdlib-only structured logging (`logx`) |
 | **S9** | [s9-hardening-release.md](s9-hardening-release.md) | `.github/`, `test/`, `Makefile` | Locked v2 (Implemented) | Hardened CI/release workflows, integration & `//go:build live` smoke tests, pure-Go Linux/Windows/Android targets |
 
 ## Reading Path

@@ -128,10 +128,11 @@ Helpful flags when you need them: `--grace`, `--blob-grace`, `--snap-grace`, `--
 
 ---
 
-## Offline Mode, Scripting (`--json`), & Shell Completion
+## Offline Mode, Logging, Scripting (`--json`), & Shell Completion
 
 - **Offline sandbox:** Pass `--local-store /path/to/dir` to any command to use a local folder instead of GitHub Releases. Great for testing scripts or practicing `gc`.
-- **Machine-readable output:** Add `--json` to commands (`ls`, `stat`, `status`, `doctor`, `fsck`, etc.) for clean JSON/NDJSON on stdout (progress messages stay on stderr). Remember: `cat` refuses `--json`.
+- **Structured logging:** GHDrive defaults to quiet `NOTICE` logs on stderr. Use `-v` (`INFO`), `-vv` (`DEBUG`), `-q` (`ERROR`), `--log-level`, `--log-format`, or `--log-file <path>` (auto-rotating `0600` file, `50MiB` / 3 backups) to capture detailed logs — tokens, passphrases, and signed URLs are automatically redacted.
+- **Machine-readable output:** Add `--json` to commands (`ls`, `stat`, `status`, `doctor`, `fsck`, etc.) for clean JSON/NDJSON on stdout (stderr stays pure for error JSON unless you also pass `-v`/`--log-level`). Remember: `cat` refuses `--json`.
 - **Shell autocompletion:** Enable tab-completion for `bash`, `zsh`, `fish`, or `powershell`:
   ```sh
   ghdrive completion bash > ~/.local/share/bash-completion/completions/ghdrive

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -37,6 +38,7 @@ type GitHubOptions struct {
 	MaxCachedAssets  int
 	Clock            clock
 	AllowInsecureCDN bool // For httptest non-loopback mocks only.
+	Logger           *slog.Logger
 }
 
 // GitHubReleaseStore implements BlobStore over GitHub Releases with strict
@@ -61,6 +63,7 @@ type GitHubReleaseStore struct {
 	apiTimeout       time.Duration
 	idleTimeout      time.Duration
 	allowInsecureCDN bool
+	logger           *slog.Logger
 
 	apiCalls        atomic.Int64
 	cdnRequests     atomic.Int64
@@ -91,6 +94,11 @@ func NewGitHubReleaseStore(cfg config.Config, opts GitHubOptions) (*GitHubReleas
 	if maxConn < 16 {
 		maxConn = 16
 	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	logger = logger.With("component", "storage")
 	newTransport := func() *http.Transport {
 		return &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
@@ -159,6 +167,7 @@ func NewGitHubReleaseStore(cfg config.Config, opts GitHubOptions) (*GitHubReleas
 		apiTimeout:       apiTimeout,
 		idleTimeout:      idleTimeout,
 		allowInsecureCDN: opts.AllowInsecureCDN || cfg.AllowInsecureHTTP,
+		logger:           logger,
 	}, nil
 }
 

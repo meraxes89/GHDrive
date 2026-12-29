@@ -92,6 +92,8 @@ ghdrive --local-store ./test-vault init      # Offline sandbox (no GitHub needed
 ghdrive status --json                        # Machine-readable JSON/NDJSON on stdout
 ghdrive --key-stdin status                   # Read passphrase from stdin
 ghdrive --env /path/to/.env.local status     # Use a custom config file
+ghdrive -v push ./docs docs                  # INFO logs (-vv for DEBUG, -q for ERROR only)
+ghdrive --log-file ./ghdrive.log --log-file-format json sync   # Rotating 0600 JSON log file
 ghdrive completion bash                      # Tab-completion (bash/zsh/fish/powershell)
 ```
 

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,6 +28,10 @@ func NewEngine(deps EngineDeps) (*Engine, error) {
 	if deps.Config == nil || deps.Keyring == nil || deps.Store == nil || deps.Manifest == nil || deps.Alloc == nil {
 		return nil, fmt.Errorf("%w: all EngineDeps fields are required", ErrInvalidConfig)
 	}
+	if deps.Logger == nil {
+		deps.Logger = slog.New(slog.DiscardHandler)
+	}
+	deps.Logger = deps.Logger.With("component", "engine")
 	opts, err := deps.PackOpts.WithDefaults()
 	if err != nil {
 		return nil, fmt.Errorf("%w: pack opts: %v", ErrInvalidConfig, err)

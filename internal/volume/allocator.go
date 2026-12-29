@@ -3,6 +3,7 @@ package volume
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/meraxes89/GHDrive/internal/storage"
@@ -35,6 +36,7 @@ func (s *Slot) Release(outcome SlotOutcome) {
 type AllocatorConfig struct {
 	DeviceID string
 	SoftCap  int // Defaults to 950; clamped to [1, backendMax-1]
+	Logger   *slog.Logger
 }
 
 type volState struct {
@@ -49,6 +51,7 @@ type Allocator struct {
 	store   storage.BlobStore
 	devID   string
 	softCap int
+	logger  *slog.Logger
 
 	mu          sync.Mutex
 	activeTag   string
@@ -78,10 +81,15 @@ func NewAllocator(store storage.BlobStore, cfg AllocatorConfig) (*Allocator, err
 	if softCap >= backendMax {
 		softCap = backendMax - 1
 	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	return &Allocator{
 		store:   store,
 		devID:   cfg.DeviceID,
 		softCap: softCap,
+		logger:  logger.With("component", "volume"),
 		volumes: make(map[string]*volState),
 	}, nil
 }

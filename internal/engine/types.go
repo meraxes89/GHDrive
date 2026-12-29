@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/meraxes89/GHDrive/internal/config"
@@ -44,6 +45,7 @@ type EngineDeps struct {
 	Alloc    *volume.Allocator
 	PackOpts pack.Options
 	Now      func() time.Time
+	Logger   *slog.Logger
 }
 
 // FilterRule is an ordered rclone-style include/exclude glob rule.

@@ -4,27 +4,36 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"syscall"
 
+	"github.com/meraxes89/GHDrive/internal/logx"
 	"github.com/spf13/cobra"
 )
 
 // globalFlags holds root-level CLI options shared by all subcommands.
 type globalFlags struct {
-	envFile    string
-	repo       string
-	apiURL     string
-	uploadURL  string
-	stateDir   string
-	cacheDir   string
-	localStore string
-	keyStdin   bool
-	jsonOut    bool
-	quiet      bool
-	verbose    bool
-	noProgress bool
-	dryRun     bool
-	yes        bool
+	envFile           string
+	repo              string
+	apiURL            string
+	uploadURL         string
+	stateDir          string
+	cacheDir          string
+	localStore        string
+	keyStdin          bool
+	jsonOut           bool
+	quiet             bool
+	verbose           int
+	logLevel          string
+	logFormat         string
+	logFile           string
+	logFileFormat     string
+	logFileMaxSize    int64
+	logFileMaxBackups int
+	noProgress        bool
+	dryRun            bool
+	yes               bool
 }
 
 type rootContext struct {
@@ -32,11 +41,138 @@ type rootContext struct {
 	gf          *globalFlags
 	primaryCtx  context.Context
 	shutdownCtx context.Context
+	logCore     *logx.Core
+	logger      *slog.Logger
+}
+
+// initLogging validates logging flags/env vars and builds the shared *logx.Core.
+func (rc *rootContext) initLogging(cmd *cobra.Command) error {
+	gf := rc.gf
+	pf := cmd.Root().PersistentFlags()
+	explicitLogLevel := pf.Changed("log-level")
+	explicitLogFormat := pf.Changed("log-format")
+	explicitVerbose := gf.verbose > 0
+	explicitQuiet := gf.quiet
+
+	// Reject contradictory CLI flags on the same invocation (Exit Code 2).
+	if explicitQuiet && explicitVerbose {
+		return usageErr("cannot combine --quiet/-q with --verbose/-v")
+	}
+	if explicitLogLevel && (explicitQuiet || explicitVerbose) {
+		return usageErr("cannot combine --log-level with --quiet/-q or --verbose/-v")
+	}
+
+	// Resolve primary level (CLI > GHDRIVE_LOG_LEVEL > NOTICE default).
+	primaryLevel := logx.LevelNotice
+	if envLvl := os.Getenv("GHDRIVE_LOG_LEVEL"); envLvl != "" {
+		lvl, err := logx.ParseLevel(envLvl)
+		if err != nil {
+			return usageErr("invalid GHDRIVE_LOG_LEVEL: %v", err)
+		}
+		primaryLevel = lvl
+	}
+	switch {
+	case explicitLogLevel:
+		lvl, err := logx.ParseLevel(gf.logLevel)
+		if err != nil {
+			return usageErr("%v", err)
+		}
+		primaryLevel = lvl
+	case explicitQuiet:
+		primaryLevel = logx.LevelError
+	case gf.verbose >= 2:
+		primaryLevel = logx.LevelDebug
+	case gf.verbose == 1:
+		primaryLevel = logx.LevelInfo
+	}
+
+	// Resolve format (CLI > GHDRIVE_LOG_FORMAT > date,time).
+	primaryFormat := logx.DefaultFormat
+	if envFmt := os.Getenv("GHDRIVE_LOG_FORMAT"); envFmt != "" {
+		f, err := logx.ParseFormat(envFmt)
+		if err != nil {
+			return usageErr("invalid GHDRIVE_LOG_FORMAT: %v", err)
+		}
+		primaryFormat = f
+	}
+	if explicitLogFormat {
+		f, err := logx.ParseFormat(gf.logFormat)
+		if err != nil {
+			return usageErr("%v", err)
+		}
+		primaryFormat = f
+	}
+
+	// Preserve S8 --json stderr error purity.
+	if gf.jsonOut {
+		if !explicitVerbose && !explicitLogLevel {
+			primaryLevel = logx.LevelOff
+		} else if !explicitLogFormat {
+			primaryFormat |= logx.FormatJSON
+		}
+	}
+
+	primaryColor := rc.streams.IsTTYErr && (primaryFormat&logx.FormatJSON == 0)
+	primary := logx.SinkConfig{
+		Writer: rc.streams.Err,
+		Level:  primaryLevel,
+		Format: primaryFormat,
+		Color:  primaryColor,
+	}
+
+	var extras []logx.SinkConfig
+	logFile := gf.logFile
+	if logFile == "" {
+		logFile = os.Getenv("GHDRIVE_LOG_FILE")
+	}
+	if logFile != "" {
+		fileFormat := primaryFormat &^ logx.FormatJSON
+		if explicitLogFormat {
+			fileFormat = primaryFormat
+		}
+		if gf.logFileFormat != "" {
+			f, err := logx.ParseFormat(gf.logFileFormat)
+			if err != nil {
+				return usageErr("invalid --log-file-format: %v", err)
+			}
+			fileFormat = f
+		}
+		fileLevel := primaryLevel
+		if fileLevel == logx.LevelOff && gf.jsonOut && !explicitVerbose && !explicitLogLevel {
+			fileLevel = logx.LevelNotice
+		}
+		rf, err := logx.OpenRotatingFile(logx.FileOptions{
+			Path:       logFile,
+			MaxSize:    gf.logFileMaxSize,
+			MaxBackups: gf.logFileMaxBackups,
+			OnError: func(e error) {
+				if !gf.jsonOut && !gf.quiet {
+					fmt.Fprintf(rc.streams.Err, "warning: log file: %v\n", e)
+				}
+			},
+		})
+		if err != nil {
+			return usageErr("%v", err)
+		}
+		extras = append(extras, logx.SinkConfig{
+			Writer: rf,
+			Level:  fileLevel,
+			Format: fileFormat,
+			Color:  false,
+		})
+	}
+
+	rc.logCore = logx.NewCore(primary, extras...)
+	rc.logger = rc.logCore.Logger()
+	return nil
 }
 
 // Execute runs the GHDrive CLI and returns a deterministic exit code.
 func Execute(args []string, streams IOStreams) int {
-	gf := &globalFlags{}
+	gf := &globalFlags{
+		logFileMaxSize:    logx.DefaultLogFileMaxSize,
+		logFileMaxBackups: logx.DefaultLogFileMaxBackups,
+	}
 	primaryCtx, shutdownCtx, cleanup := signalContexts(streams, false)
 	defer cleanup()
 
@@ -45,7 +181,14 @@ func Execute(args []string, streams IOStreams) int {
 		gf:          gf,
 		primaryCtx:  primaryCtx,
 		shutdownCtx: shutdownCtx,
+		logger:      logx.Discard(),
 	}
+	defer func() {
+		if rc.logCore != nil {
+			_ = rc.logCore.Close()
+			rc.logCore = nil
+		}
+	}()
 
 	root := newRootCommand(rc)
 	root.SetArgs(args)
@@ -77,6 +220,9 @@ func newRootCommand(rc *rootContext) *cobra.Command {
 		Short:         "Encrypted, content-addressed object storage backed by GitHub Releases",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			return rc.initLogging(cmd)
+		},
 	}
 
 	pf := cmd.PersistentFlags()
@@ -89,8 +235,14 @@ func newRootCommand(rc *rootContext) *cobra.Command {
 	pf.StringVar(&gf.localStore, "local-store", "", "Use LocalFSStore directory instead of GitHub Releases")
 	pf.BoolVar(&gf.keyStdin, "key-stdin", false, "Read encryption passphrase from stdin")
 	pf.BoolVar(&gf.jsonOut, "json", false, "Emit machine-readable JSON/NDJSON on stdout")
-	pf.BoolVarP(&gf.quiet, "quiet", "q", false, "Suppress progress and non-error info on stderr")
-	pf.BoolVarP(&gf.verbose, "verbose", "v", false, "Verbose diagnostic output on stderr")
+	pf.BoolVarP(&gf.quiet, "quiet", "q", false, "Suppress progress and non-error info on stderr (ERROR only)")
+	pf.CountVarP(&gf.verbose, "verbose", "v", "Increase log verbosity (-v=INFO, -vv=DEBUG)")
+	pf.StringVar(&gf.logLevel, "log-level", "", "Log level: debug, info, notice, warn, error, off")
+	pf.StringVar(&gf.logFormat, "log-format", "", "Comma-separated log format: date,time,microseconds,UTC,shortfile,longfile,pid,nolevel,json")
+	pf.StringVar(&gf.logFile, "log-file", "", "Append structured logs to rotating file (0600)")
+	pf.StringVar(&gf.logFileFormat, "log-file-format", "", "Format for --log-file (defaults to --log-format)")
+	pf.Var(&byteSizeValue{target: &gf.logFileMaxSize, raw: "50MiB"}, "log-file-max-size", "Max --log-file size before rotation (0 disables)")
+	pf.IntVar(&gf.logFileMaxBackups, "log-file-max-backups", logx.DefaultLogFileMaxBackups, "Number of rotated log backups to keep")
 	pf.BoolVar(&gf.noProgress, "no-progress", false, "Disable progress output")
 	pf.BoolVarP(&gf.dryRun, "dry-run", "n", false, "Preview side effects without mutating state")
 	pf.BoolVarP(&gf.yes, "yes", "y", false, "Skip interactive confirmation prompts (does not imply --execute)")
