@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // signalController coordinates OS signals (SIGINT/SIGTERM) and interactive key
@@ -49,6 +50,10 @@ func (sc *signalController) trigger() {
 		sc.primaryCancel()
 	} else {
 		sc.shutdownCancel()
+		// Guarantee exit even if the main goroutine is blocked in os.Stdin.Read().
+		time.AfterFunc(150*time.Millisecond, func() {
+			os.Exit(ExitInterrupted)
+		})
 	}
 }
 

@@ -101,7 +101,7 @@ func maybeTUIPrompter(streams IOStreams) *tuiPrompter {
 	if !streams.IsTTYIn || os.Getenv("TERM") == "dumb" {
 		return nil
 	}
-	return newTUIPrompter(streams.Err)
+	return newTUIPrompter(streams.Err, streams.InFD)
 }
 
 func resolveSetupConfigPath(explicitEnv string) (string, error) {

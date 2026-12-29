@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 
+	"github.com/meraxes89/GHDrive/internal/storage"
 	"github.com/spf13/cobra"
 )
 
@@ -45,6 +46,20 @@ func newDoctorCmd(rc *rootContext) *cobra.Command {
 						report["remote_access"] = err.Error()
 					} else {
 						report["remote_access"] = "ok"
+					}
+				} else if app.Config.Repo != "" && !app.Config.Token.IsEmpty() {
+					gh, gerr := storage.NewGitHubReleaseStore(app.Config, storage.GitHubOptions{
+						Logger: rc.logger,
+					})
+					if gerr != nil {
+						report["remote_access"] = gerr.Error()
+					} else {
+						defer gh.Close()
+						if err := gh.VerifyAccess(cmd.Context()); err != nil {
+							report["remote_access"] = err.Error()
+						} else {
+							report["remote_access"] = "ok"
+						}
 					}
 				} else {
 					report["remote_access"] = "skipped"

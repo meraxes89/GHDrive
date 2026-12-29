@@ -345,10 +345,38 @@ func (rc *rootContext) loadScopedConfig(prof appProfile) (config.Config, error) 
 		return cfg, nil
 	}
 
-	// For fully offline local-index commands when no GHDRIVE_REPO is set, try full Load first
-	// and fall back cleanly to local-only paths if credentials are missing.
+	// Resolve whether the user has a key configured via env or dotenv file.
+	hasConfiguredKey := os.Getenv("GHDRIVE_KEY") != "" || os.Getenv("GHDRIVE_KEY_FILE") != ""
+	if !hasConfiguredKey {
+		envPath := gf.envFile
+		if envPath == "" {
+			if _, statErr := os.Stat(config.DefaultEnvFile); statErr == nil {
+				envPath = config.DefaultEnvFile
+			} else if defCfg, dErr := config.DefaultConfigFilePath(); dErr == nil {
+				envPath = defCfg
+			}
+		}
+		if envPath != "" {
+			if vals, perr := config.ParseDotEnv(envPath); perr == nil {
+				if vals["GHDRIVE_KEY"] != "" || vals["GHDRIVE_KEY_FILE"] != "" {
+					hasConfiguredKey = true
+				}
+			}
+		}
+	}
+
+	// Allow --key-stdin or interactive prompt when no key is stored on disk.
+	needKeyPlaceholder := false
+	if !hasConfiguredKey && prof.NeedKey && (gf.keyStdin || rc.streams.IsTTYIn) {
+		opts.Key = "prompt-or-stdin-placeholder"
+		needKeyPlaceholder = true
+	}
+
 	cfg, err := config.Load(opts)
 	if err == nil {
+		if needKeyPlaceholder {
+			cfg.Key = config.Secret{}
+		}
 		return cfg, nil
 	}
 	// Surface friendly cold-start hint on interactive TTY when no config exists.
@@ -358,6 +386,18 @@ func (rc *rootContext) loadScopedConfig(prof appProfile) (config.Config, error) 
 		}
 	}
 	if !prof.NeedRemote && !prof.NeedKey {
+		// Retry with placeholder key/token so offline commands (ls/tree/status/doctor)
+		// still resolve the real configured RepoStateDir instead of repos/__.
+		offlineOpts := opts
+		if !hasConfiguredKey {
+			offlineOpts.Key = "offline-unused-placeholder"
+		}
+		if offlineCfg, oerr := config.Load(offlineOpts); oerr == nil {
+			if !hasConfiguredKey {
+				offlineCfg.Key = config.Secret{}
+			}
+			return offlineCfg, nil
+		}
 		home, _ := os.UserHomeDir()
 		st := gf.stateDir
 		if st == "" {
