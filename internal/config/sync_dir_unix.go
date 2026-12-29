@@ -33,3 +33,7 @@ func withFileLock(lockPath string, fn func() error) error {
 
 	return fn()
 }
+
+func isSharingViolation(_ error) bool {
+	return false
+}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -118,7 +119,15 @@ func generateDeviceID() (string, error) {
 }
 
 func readAndValidateDeviceID(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	var data []byte
+	var err error
+	for attempt := 0; attempt < 8; attempt++ {
+		data, err = os.ReadFile(path)
+		if err == nil || !isSharingViolation(err) {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * time.Millisecond)
+	}
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", err
