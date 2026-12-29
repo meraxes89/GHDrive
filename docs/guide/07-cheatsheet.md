@@ -1,0 +1,110 @@
+# 07 — Command Cheat Sheet
+
+Grouped by what you're trying to do. Every command and flag matches `ghdrive <cmd> --help`.
+
+---
+
+## Setup & Diagnostics
+
+```sh
+ghdrive init                          # Create a new vault (ONCE per repo)
+ghdrive init --allow-public-repo      # Only if you intentionally accept a public repo
+ghdrive doctor                        # Check config, local index, and GitHub connection
+ghdrive version                       # Show version & build info
+```
+
+## Backup & Restore
+
+```sh
+ghdrive push ./photos photos                        # Upload folder
+ghdrive push ./photos photos --dry-run              # Preview upload
+ghdrive push ./docs docs --delete --dry-run         # Preview mirror delete
+ghdrive push ./docs docs --delete                   # Mirror folder (deletes absent remote files)
+ghdrive push ./docs docs --checksum                 # Full content check instead of size/mtime
+ghdrive push ./docs docs --mtime-tolerance 2s       # Good for Termux / SD / USB drives
+ghdrive push ./docs docs --workers 2 --max-ram-buffer 4MiB   # Low-memory profile (phones)
+ghdrive push ./work work --include "keep/**" --exclude "*.tmp"  # Ordered filter rules
+
+ghdrive pull photos ./restored-photos               # Restore one folder (2 args required)
+ghdrive pull "" ./everything                        # Restore ENTIRE vault (root = "" or .)
+ghdrive pull . ./everything                         # Same as above
+ghdrive pull docs ./docs --no-overwrite             # Keep existing differing local files
+ghdrive pull docs ./docs --no-sync                  # Skip syncing before downloading
+```
+
+## Browse (Local-First — Add `--sync` for Fresh Data)
+
+```sh
+ghdrive ls                         # List top-level entries
+ghdrive ls -l -r --sync            # Sync, then list everything with size & date
+ghdrive tree --depth 2             # Folder tree up to 2 levels deep
+ghdrive find invoice               # Search names (case-insensitive substring)
+ghdrive find "*.pdf" --glob --type file --path docs
+ghdrive stat docs/report.pdf       # Metadata, hash & blob locations
+ghdrive cat docs/report.pdf > report.pdf   # Stream one file to stdout (refuses --json)
+ghdrive status                     # Usage, dedup ratio, pending outbox, quarantine count
+ghdrive status --sync              # Also query remote volume counts
+```
+
+## Move & Delete
+
+```sh
+ghdrive mv docs/old.pdf docs/new.pdf         # Rename/move (no re-upload)
+ghdrive mv -f docs/a.pdf docs/b.pdf          # Overwrite destination if it exists
+ghdrive rm docs/old.pdf                      # Delete one file (creates tombstone)
+ghdrive rm -r archive/old --dry-run          # Preview recursive delete
+ghdrive rm -r archive/old                    # Delete folder recursively
+```
+
+## Multi-Device & Recovery
+
+```sh
+ghdrive sync                       # Pull remote updates, guard outbox, push local events
+ghdrive sync --recover-outbox      # Recover after an offline device hit a retired blob
+ghdrive rebuild-index              # Rebuild local SQLite index from GitHub
+ghdrive quarantine list            # Show quarantined manifest events
+ghdrive inspect-event <tag> <asset>  # Power-user: decrypt & print one event/snapshot
+```
+
+## Maintenance
+
+```sh
+ghdrive fsck --local-only          # Fast local-only check (no network needed)
+ghdrive fsck                       # Structural vault check
+ghdrive fsck --deep                # Download & verify decryption + checksums
+ghdrive fsck --strict              # Treat warnings as exit code 4
+
+ghdrive repair                     # Dry-run: check missing blob locations
+ghdrive repair --execute           # Fix missing blob locations
+
+ghdrive compact                    # Roll old events into a new snapshot
+ghdrive compact --purge-before 2026-01-01T00:00:00Z  # Irreversible across devices!
+
+ghdrive gc                         # Dry-run: preview blobs to retire / sweep
+ghdrive gc --execute               # Actually run GC (respects 7-day grace period)
+ghdrive gc --execute --yes         # Script mode: execute AND skip prompt
+```
+
+## Scripting, Offline Testing & Completion
+
+```sh
+ghdrive --local-store ./test-vault init      # Offline sandbox (no GitHub needed)
+ghdrive status --json                        # Machine-readable JSON/NDJSON on stdout
+ghdrive --key-stdin status                   # Read passphrase from stdin
+ghdrive --env /path/to/.env.local status     # Use a custom config file
+ghdrive completion bash                      # Tab-completion (bash/zsh/fish/powershell)
+```
+
+---
+
+## 5 Common Copy-Paste Traps
+
+1. **`ghdrive gc --yes` does NOT delete anything.** You need **`--execute`** (`gc --execute --yes` to both execute and skip the prompt).
+2. **`ghdrive pull photos` fails.** `pull` always wants **two** arguments: `ghdrive pull photos ./photos` (use `""` or `.` for the vault root).
+3. **`ghdrive ls` looks out of date on device #2.** It reads your local cache until you run `ghdrive sync` or pass `--sync`.
+4. **Filter order flips the result.** `--include "keep/**" --exclude "*.tmp"` keeps `keep/a.tmp`, while `--exclude "*.tmp" --include "keep/**"` skips it.
+5. **Copying `.env.local` verbatim to device #2.** Never copy `GHDRIVE_DEVICE_ID` — only copy `GHDRIVE_REPO`, `GHDRIVE_TOKEN`, and `GHDRIVE_KEY`.
+
+---
+
+[← 06 — Safety & Troubleshooting](06-safety-and-fixes.md) · [Back to Start →](README.md)

@@ -4,6 +4,8 @@ Encrypted, content-addressed file storage built on top of GitHub Releases.
 
 GHDrive turns a **dedicated private** GitHub repository's Releases page into a zero-knowledge, multi-device object store with `rclone`-inspired workflows (`push`, `pull`, `sync`, `ls`, `tree`, `find`, `stat`, `cat`, `rm`, `mv`, `status`, `compact`, `fsck`, `repair`, `gc`).
 
+> **New here?** Start with the beginner-friendly **[User Guide (`docs/guide/`)](docs/guide/README.md)** — plain English, step-by-step setup, multi-device walkthrough, and troubleshooting.
+
 ## Highlights
 
 - **Zero-Knowledge Encryption:** Client-side streaming `XChaCha20-Poly1305` AEAD in 4 MiB authenticated frames, Argon2id + HKDF subkeys, envelope headers, and keyed `BLAKE3-256` content addressing.

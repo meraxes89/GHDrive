@@ -1,0 +1,143 @@
+# 04 — Features & Maintenance
+
+Once your daily backups are running, here are the features that keep your vault clean, fast, and dependable.
+
+---
+
+## Skipping Junk Files (`.ghdriveignore` & Filters)
+
+Create a `.ghdriveignore` file in the folder you're backing up to skip temporary/cache files automatically (one pattern per line, `#` for comments):
+
+```text
+# Skip build junk and temp files
+node_modules/
+*.tmp
+*.log
+.DS_Store
+```
+
+Disable it temporarily with `--no-ignore`.
+
+You can also filter right on the command line with `--include`, `--exclude`, and `--filter`:
+
+> **Heads-up: filter order matters!**
+> Rules run **left-to-right**, and the **first matching rule wins**:
+>
+> ```sh
+> # Keep keep/** even though it has .tmp files inside:
+> ghdrive push ./work work --include "keep/**" --exclude "*.tmp"
+>
+> # Different result! *.tmp is excluded BEFORE keep/** is checked:
+> ghdrive push ./work work --exclude "*.tmp" --include "keep/**"
+> ```
+>
+> With `--filter`, prefix each pattern with `+ ` (include) or `- ` (exclude), e.g., `--filter "+ *.jpg" --filter "- *"`.
+
+---
+
+## Interrupted Transfers & Two-Stage Ctrl+C
+
+- **Downloads resume automatically:** Interrupted downloads save progress in `.ghdrive-part` files so the next `pull` picks up where it left off.
+- **Large uploads checkpoint automatically:** Even if a big folder transfer stops midway, already-uploaded chunks are remembered.
+- **Two-stage `Ctrl+C`:**
+  - **First press:** stops starting new uploads and cleanly saves/commits everything that already finished.
+  - **Second press:** aborts immediately while keeping resume checkpoints intact.
+
+---
+
+## Checking Vault Health (`status`, `fsck`, `repair`)
+
+### `status` — Quick usage snapshot
+
+```sh
+ghdrive status          # Fast local index summary
+ghdrive status --sync   # Also sync and check remote volume counts
+```
+
+Typical output looks like:
+
+```text
+Logical files:   1,248 (4.2 GiB)
+Physical blobs:  112 (3.9 GiB, dedup: 1.08x)
+Pending outbox:  0
+Quarantined:     0
+```
+
+### `fsck` — Audit vault integrity
+
+```sh
+ghdrive fsck --local-only   # Fast check of local index only (no internet needed)
+ghdrive fsck                # Structural check against vault metadata
+ghdrive fsck --deep         # Downloads and verifies decryption + checksums of data
+```
+
+Add `--strict` if you want warnings (not just critical errors) to return exit code `4` — handy for scripts.
+
+### `repair` — Fix missing blob location rows
+
+If `fsck` reports missing location pointers for blobs that still exist, preview first and then run with `--execute`:
+
+```sh
+ghdrive repair             # Dry-run preview (changes nothing)
+ghdrive repair --execute   # Actually write repaired locations
+```
+
+---
+
+## Compacting History (`compact`)
+
+Every change you make adds a tiny encrypted event note. Over time, `compact` rolls them into one fresh snapshot so new devices sync faster:
+
+```sh
+ghdrive compact
+```
+
+> **Why deleted-file notes ("tombstones") stay by default:**
+> `compact` keeps tombstones forever unless you explicitly pass `--purge-before <RFC3339-timestamp>`. Purging tombstones is **irreversible across devices** — if an old offline device wakes up later with a copy of that deleted file, it could resurrect it! Only use `--purge-before` when all your devices are caught up.
+
+---
+
+## Freeing Up Space Safely (`gc`)
+
+> **CRITICAL SURPRISE: `ghdrive gc --yes` does NOT delete anything!**
+> - `gc` is **always a dry-run** unless you pass **`--execute`**.
+> - `--yes` only skips the interactive confirmation prompt — it does *not* turn deletion on.
+
+```sh
+# Step 1: ALWAYS preview first (safe, changes nothing)
+ghdrive gc
+```
+
+Example dry-run output:
+
+```text
+GC mode: dry-run (pass --execute to apply changes)
+Blobs to retire: 3
+Blobs to sweep:  0 (waiting for 7-day grace period)
+```
+
+```sh
+# Step 2: Run for real
+ghdrive gc --execute
+
+# For scripts (skip confirmation prompt AND actually execute):
+ghdrive gc --execute --yes
+```
+
+Helpful flags when you need them: `--grace`, `--blob-grace`, `--snap-grace`, `--event-grace`, `--max-deletes`, `--prune-duplicates`, `--min-keep-snapshots`. Avoid `--unsafe-zero-grace` unless you are *certain* no other device is offline.
+
+---
+
+## Offline Mode, Scripting (`--json`), & Shell Completion
+
+- **Offline sandbox:** Pass `--local-store /path/to/dir` to any command to use a local folder instead of GitHub Releases. Great for testing scripts or practicing `gc`.
+- **Machine-readable output:** Add `--json` to commands (`ls`, `stat`, `status`, `doctor`, `fsck`, etc.) for clean JSON/NDJSON on stdout (progress messages stay on stderr). Remember: `cat` refuses `--json`.
+- **Shell autocompletion:** Enable tab-completion for `bash`, `zsh`, `fish`, or `powershell`:
+  ```sh
+  ghdrive completion bash > ~/.local/share/bash-completion/completions/ghdrive
+  # or: zsh, fish, powershell (see ghdrive completion --help)
+  ```
+
+---
+
+[← 03 — Multi-Device & Restore](03-multi-device-and-restore.md) · Next: **[05 — How It Works →](05-how-it-works.md)**
