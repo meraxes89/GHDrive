@@ -597,6 +597,7 @@ func (r *Renderer) buildLines(now time.Time, maxW, termRows int) []string {
 	snap := r.tracker.Snapshot()
 	badgePlain, badgeColor := r.badge(snap)
 	pct, pctKnown := r.tracker.Percent()
+	frac, _ := r.tracker.Fraction()
 	rate := r.tracker.SpeedBPS()
 	eta, etaKnown := r.tracker.ETA()
 	elapsed := r.tracker.Elapsed(now)
@@ -656,7 +657,7 @@ func (r *Renderer) buildLines(now time.Time, maxW, termRows int) []string {
 		barW = 36
 	}
 	if barW >= 10 {
-		bar := renderBar(barW, pct, pctKnown, r.opts.UTF8, r.color, badgeColor)
+		bar := renderBar(barW, frac, pctKnown, r.opts.UTF8, r.color, badgeColor)
 		lines = append(lines, strings.Repeat(" ", len(labelCol))+bar)
 	}
 
@@ -817,7 +818,8 @@ func (r *Renderer) buildCompactLines(badgePlain, badgeColor string, snap Snapsho
 		barW = 28
 	}
 	if barW >= 8 {
-		lines = append(lines, renderBar(barW, pct, pctKnown, r.opts.UTF8, r.color, badgeColor))
+		frac, _ := r.tracker.Fraction()
+		lines = append(lines, renderBar(barW, frac, pctKnown, r.opts.UTF8, r.color, badgeColor))
 	}
 
 	// Checks / skipped line on portrait Termux.
@@ -922,7 +924,11 @@ func (r *Renderer) buildOneLinePlain(now time.Time, maxW int) string {
 	return TruncateTail(logx.SanitizeDisplay(strings.Join(parts, " ")), maxW)
 }
 
-func renderBar(width, pct int, known, utf8, color bool, fillColor string) string {
+var partialBlocks = [...]string{"", "▏", "▎", "▍", "▌", "▋", "▊", "▉"}
+
+// renderBar renders a smooth 1/8th-block UTF-8 bar (width*8 discrete steps)
+// so even <1% progress is immediately visible, with pure ASCII fallback.
+func renderBar(width int, frac float64, known, utf8, color bool, fillColor string) string {
 	if width <= 0 {
 		return ""
 	}
@@ -932,19 +938,40 @@ func renderBar(width, pct int, known, utf8, color bool, fillColor string) string
 		}
 		return "[" + strings.Repeat("-", width-2) + "]"
 	}
+	if frac < 0 {
+		frac = 0
+	}
+	if frac > 1 {
+		frac = 1
+	}
 	if utf8 {
-		filled := (width * pct) / 100
-		if filled < 0 {
-			filled = 0
+		totalEighths := int(frac*float64(width)*8.0 + 0.5)
+		if frac > 0 && totalEighths == 0 {
+			totalEighths = 1 // show hairline sliver as soon as bytes move
 		}
-		if filled > width {
-			filled = width
+		maxEighths := width * 8
+		if totalEighths > maxEighths {
+			totalEighths = maxEighths
 		}
-		empty := width - filled
-		return style(color, fillColor, strings.Repeat("━", filled)) +
+		full := totalEighths / 8
+		rem := totalEighths % 8
+		var filledStr string
+		if full > 0 {
+			filledStr = strings.Repeat("█", full)
+		}
+		empty := width - full
+		if rem > 0 {
+			filledStr += partialBlocks[rem]
+			empty--
+		}
+		if empty < 0 {
+			empty = 0
+		}
+		return style(color, fillColor, filledStr) +
 			style(color, ansiDim, strings.Repeat("─", empty))
 	}
 	// ASCII fallback: [===>---]
+	pct := int(frac * 100.0)
 	inner := width - 2
 	if inner < 1 {
 		inner = 1

@@ -275,6 +275,24 @@ func (t *StatsTracker) SpeedBPS() float64 {
 	return 0
 }
 
+// Fraction returns a precise completion ratio in [0.0, 1.0] for sub-character bars.
+func (t *StatsTracker) Fraction() (frac float64, known bool) {
+	if t.snap.BytesTotal <= 0 {
+		return 0, false
+	}
+	frac = float64(t.snap.BytesDone) / float64(t.snap.BytesTotal)
+	if frac < 0 {
+		frac = 0
+	}
+	if frac > 1 {
+		frac = 1
+	}
+	if t.snap.Phase != "done" && frac > 0.999 {
+		frac = 0.999
+	}
+	return frac, true
+}
+
 // Percent returns an integer percentage in [0, 100].
 // While Phase != "done", percentage is clamped to at most 99% to avoid the "100% freeze" illusion.
 func (t *StatsTracker) Percent() (pct int, known bool) {

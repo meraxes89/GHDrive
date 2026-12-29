@@ -20,13 +20,20 @@ import (
 )
 
 type uploadStats struct {
-	blobsUploaded   atomic.Int64
-	blobsDeduped    atomic.Int64
-	bytesLogical    atomic.Int64
-	bytesWire       atomic.Int64
-	bytesSavedDedup atomic.Int64
-	filesDone       atomic.Int64
-	filesFailed     atomic.Int64
+	blobsUploaded        atomic.Int64
+	blobsDeduped         atomic.Int64
+	bytesLogical         atomic.Int64
+	bytesWire            atomic.Int64
+	bytesInFlightLogical atomic.Int64
+	bytesInFlightWire    atomic.Int64
+	bytesSavedDedup      atomic.Int64
+	filesDone            atomic.Int64
+	filesFailed          atomic.Int64
+}
+
+func (s *uploadStats) liveTotals() (logical, wire int64) {
+	return s.bytesLogical.Load() + s.bytesInFlightLogical.Load(),
+		s.bytesWire.Load() + s.bytesInFlightWire.Load()
 }
 
 type uploadOutcome struct {
@@ -270,19 +277,34 @@ func (e *Engine) uploadPackGroup(
 	}
 	defer packer.Close()
 
-	var pending []stagedPackFile
-	var errs []TransferError
-	var pendingMetaEst int64
+	workers := clampInt(opts.UploadWorkers, DefaultUploadWorkers, 1, 16)
 
-	flushCurrentPack := func() error {
-		if len(pending) == 0 {
-			return nil
-		}
-		pr, err := packer.Flush()
-		if err != nil {
-			return err
-		}
+	type packJob struct {
+		pr      *pack.PackResult
+		pending []stagedPackFile
+	}
+
+	var (
+		pending        []stagedPackFile
+		errs           []TransferError
+		errsMu         sync.Mutex
+		pendingMetaEst int64
+	)
+	addErr := func(te TransferError) {
+		errsMu.Lock()
+		errs = append(errs, te)
+		errsMu.Unlock()
+	}
+
+	processPack := func(job packJob) error {
+		pr := job.pr
+		items := job.pending
 		defer pr.Close()
+
+		var packLogical int64
+		for _, pf := range items {
+			packLogical += pf.sf.Size
+		}
 
 		// Live-only dedup check on the pack blob itself.
 		var relTag string
@@ -304,25 +326,40 @@ func (e *Engine) uploadPackGroup(
 				return eerr
 			}
 			packItemID := fmt.Sprintf("pack:%x", pr.BlobID[:8])
-			packLabel := fmt.Sprintf("pack (%d files)", len(pending))
-			if len(pending) == 1 {
-				packLabel = pending[0].sf.LogicalPath
-			} else if len(pending) > 1 {
-				packLabel = fmt.Sprintf("%s (+%d in pack)", pending[0].sf.LogicalPath, len(pending)-1)
+			packLabel := fmt.Sprintf("pack (%d files)", len(items))
+			if len(items) == 1 {
+				packLabel = items[0].sf.LogicalPath
+			} else if len(items) > 1 {
+				packLabel = fmt.Sprintf("%s (+%d in pack)", items[0].sf.LogicalPath, len(items)-1)
 			}
-			baseLogical := stats.bytesLogical.Load()
-			baseWire := stats.bytesWire.Load()
-			var packLogical int64
-			for _, pf := range pending {
-				packLogical += pf.sf.Size
+
+			var prevScaled, prevSent int64
+			updateInFlight := func(scaled, sent int64) {
+				stats.bytesInFlightLogical.Add(scaled - prevScaled)
+				stats.bytesInFlightWire.Add(sent - prevSent)
+				prevScaled = scaled
+				prevSent = sent
 			}
+			clearInFlight := func() {
+				if prevScaled != 0 {
+					stats.bytesInFlightLogical.Add(-prevScaled)
+					prevScaled = 0
+				}
+				if prevSent != 0 {
+					stats.bytesInFlightWire.Add(-prevSent)
+					prevSent = 0
+				}
+			}
+			defer clearInFlight()
+
+			curLog, curWire := stats.liveTotals()
 			emit(ProgressEvent{
 				Time:           e.now(),
 				Phase:          "pack",
 				LogicalPath:    packLabel,
 				BlobID:         fmt.Sprintf("%x", pr.BlobID[:8]),
-				BytesDone:      baseLogical,
-				BytesWire:      baseWire,
+				BytesDone:      curLog,
+				BytesWire:      curWire,
 				BytesDeduped:   stats.bytesSavedDedup.Load(),
 				FilesDone:      int(stats.filesDone.Load()),
 				ItemID:         packItemID,
@@ -338,13 +375,15 @@ func (e *Engine) uploadPackGroup(
 				if scaled > packLogical {
 					scaled = packLogical
 				}
+				updateInFlight(scaled, sent)
+				cl, cw := stats.liveTotals()
 				emit(ProgressEvent{
 					Time:           e.now(),
 					Phase:          "pack",
 					LogicalPath:    packLabel,
 					BlobID:         fmt.Sprintf("%x", pr.BlobID[:8]),
-					BytesDone:      baseLogical + scaled,
-					BytesWire:      baseWire + sent,
+					BytesDone:      cl,
+					BytesWire:      cw,
 					BytesDeduped:   stats.bytesSavedDedup.Load(),
 					FilesDone:      int(stats.filesDone.Load()),
 					ItemID:         packItemID,
@@ -355,13 +394,15 @@ func (e *Engine) uploadPackGroup(
 			})
 			_ = encBuf.Close()
 			if perr != nil {
+				clearInFlight()
+				cl, cw := stats.liveTotals()
 				emit(ProgressEvent{
 					Time:        e.now(),
 					Phase:       "pack",
 					LogicalPath: packLabel,
 					BlobID:      fmt.Sprintf("%x", pr.BlobID[:8]),
-					BytesDone:   baseLogical,
-					BytesWire:   baseWire,
+					BytesDone:   cl,
+					BytesWire:   cw,
 					FilesDone:   int(stats.filesDone.Load()),
 					ItemID:      packItemID,
 					ItemState:   "error",
@@ -369,6 +410,8 @@ func (e *Engine) uploadPackGroup(
 				})
 				return perr
 			}
+			// Clear in-flight before adding committed bytes so totals stay exact.
+			clearInFlight()
 			relTag = out.releaseTag
 			encSize = out.encSize
 			inlineBlobs = []manifest.BlobRecord{{
@@ -381,8 +424,8 @@ func (e *Engine) uploadPackGroup(
 			}}
 		}
 
-		ops := make([]manifest.EventOp, 0, len(pending))
-		for i, pf := range pending {
+		ops := make([]manifest.EventOp, 0, len(items))
+		for i, pf := range items {
 			var off, ln int64
 			if len(pf.meta.Refs) > 0 {
 				off = pf.meta.Refs[0].Offset
@@ -412,31 +455,62 @@ func (e *Engine) uploadPackGroup(
 			stats.filesDone.Add(1)
 		}
 
-		var packLogicalDone int64
-		for _, pf := range pending {
-			packLogicalDone += pf.sf.Size
-		}
 		unit := commitUnit{
 			ops:       ops,
 			blobCount: 1,
-			filesDone: len(pending),
+			filesDone: len(items),
 		}
-		pending = nil
-		pendingMetaEst = 0
+		cl, cw := stats.liveTotals()
 		emit(ProgressEvent{
 			Time:           e.now(),
 			Phase:          "pack",
 			BlobID:         fmt.Sprintf("%x", pr.BlobID[:8]),
-			BytesDone:      stats.bytesLogical.Load(),
-			BytesWire:      stats.bytesWire.Load(),
+			BytesDone:      cl,
+			BytesWire:      cw,
 			BytesDeduped:   stats.bytesSavedDedup.Load(),
 			FilesDone:      int(stats.filesDone.Load()),
 			ItemID:         fmt.Sprintf("pack:%x", pr.BlobID[:8]),
 			ItemState:      "done",
-			ItemBytesDone:  packLogicalDone,
-			ItemBytesTotal: packLogicalDone,
+			ItemBytesDone:  packLogical,
+			ItemBytesTotal: packLogical,
 		})
 		return committer.add(ctx, unit)
+	}
+
+	// Pipelined bounded worker pool: 1 packer produces dense packs while up to
+	// `workers` goroutines encrypt + upload concurrently with strict backpressure.
+	jobCh := make(chan packJob, 1)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobCh {
+				if perr := processPack(job); perr != nil {
+					addErr(TransferError{Op: "pack-flush", Cause: perr})
+				}
+			}
+		}()
+	}
+
+	flushCurrentPack := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		pr, err := packer.Flush()
+		if err != nil {
+			return err
+		}
+		job := packJob{pr: pr, pending: pending}
+		pending = nil
+		pendingMetaEst = 0
+		select {
+		case jobCh <- job:
+			return nil
+		case <-ctx.Done():
+			_ = pr.Close()
+			return ctx.Err()
+		}
 	}
 
 	const maxPackMetaBytes = 4 * 1024 * 1024
@@ -506,7 +580,9 @@ func (e *Engine) uploadPackGroup(
 		if len(pending) > 0 && (packer.DataLen()+updated.Size > e.deps.PackOpts.PackSize || pendingMetaEst > maxPackMetaBytes) {
 			if ferr := flushCurrentPack(); ferr != nil {
 				_ = tb.Close()
-				errs = append(errs, TransferError{Op: "pack-flush", Cause: ferr})
+				addErr(TransferError{Op: "pack-flush", Cause: ferr})
+				close(jobCh)
+				wg.Wait()
 				return errs
 			}
 		}
@@ -515,14 +591,14 @@ func (e *Engine) uploadPackGroup(
 		if rerr != nil {
 			_ = tb.Close()
 			stats.filesFailed.Add(1)
-			errs = append(errs, TransferError{Op: "pack-read", Path: updated.LogicalPath, Cause: rerr})
+			addErr(TransferError{Op: "pack-read", Path: updated.LogicalPath, Cause: rerr})
 			continue
 		}
 		meta, _, aerr := packer.Add(updated.LogicalPath, updated.Size, rs)
 		_ = tb.Close()
 		if aerr != nil {
 			stats.filesFailed.Add(1)
-			errs = append(errs, TransferError{Op: "pack-add", Path: updated.LogicalPath, Cause: aerr})
+			addErr(TransferError{Op: "pack-add", Path: updated.LogicalPath, Cause: aerr})
 			continue
 		}
 		pending = append(pending, stagedPackFile{sf: updated, hash: sum, meta: meta})
@@ -530,8 +606,10 @@ func (e *Engine) uploadPackGroup(
 	}
 
 	if ferr := flushCurrentPack(); ferr != nil {
-		errs = append(errs, TransferError{Op: "pack-flush", Cause: ferr})
+		addErr(TransferError{Op: "pack-flush", Cause: ferr})
 	}
+	close(jobCh)
+	wg.Wait()
 	return errs
 }
 

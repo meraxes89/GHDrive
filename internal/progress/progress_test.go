@@ -519,3 +519,21 @@ func TestRawModeUsesCRLF(t *testing.T) {
 		}
 	}
 }
+
+// TestEighthBlockProgressBar verifies sub-character resolution shows progress
+// even at <1% and preserves exact display column width across all fractions.
+func TestEighthBlockProgressBar(t *testing.T) {
+	barTiny := renderBar(36, 0.005, true, true, false, "")
+	if !strings.ContainsAny(barTiny, "▏▎▍▌▋▊▉█") {
+		t.Fatalf("expected visible sub-block sliver at 0.5%%, got %q", barTiny)
+	}
+	if StringWidth(barTiny) != 36 {
+		t.Fatalf("expected width 36 at 0.5%%, got %d (%q)", StringWidth(barTiny), barTiny)
+	}
+	for _, f := range []float64{0, 0.001, 0.01, 0.125, 0.5, 0.999, 1.0} {
+		b := renderBar(36, f, true, true, false, "")
+		if StringWidth(b) != 36 {
+			t.Fatalf("expected width 36 at frac=%v, got %d (%q)", f, StringWidth(b), b)
+		}
+	}
+}
