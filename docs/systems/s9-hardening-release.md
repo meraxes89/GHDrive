@@ -142,4 +142,4 @@ SECURITY.md              # Threat model & public-repo metadata disclosure
 - [ ] `CGO_ENABLED=0 go test -count=1 ./...` passes (including `test/integration/...`)
 - [ ] Cross-compile check succeeds for `linux/amd64`, `linux/arm64`, `windows/amd64`, `android/arm64`
 - [ ] Built binary reports injected `-ldflags` version/commit/date
-- [ ] `README.md`, `SECURITY.md`, `Makefile`, and `docs/s9-hardening-release.md` accurate and consistent with S1–S8
+- [ ] `README.md`, `SECURITY.md`, `Makefile`, and `docs/systems/s9-hardening-release.md` accurate and consistent with S1–S8

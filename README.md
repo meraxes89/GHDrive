@@ -102,7 +102,7 @@ make cross         # Pure-Go cross-compile matrix (4 targets)
 make smoke-compile # Verify //go:build live smoke test compiles
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for subsystem architecture specs (S1–S9).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/systems/](docs/systems/README.md) for subsystem architecture specs (S1–S9).
 
 ## License
 
