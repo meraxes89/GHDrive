@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const CurrentSchemaVersion = 2
+const CurrentSchemaVersion = 3
 
 const schemaDDL = `
 CREATE TABLE IF NOT EXISTS meta_state (
@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS entries (
 	device_id    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_entries_parent_live ON entries(parent_path, kind, name) WHERE kind != 2;
+CREATE INDEX IF NOT EXISTS idx_entries_hash ON entries(content_hash) WHERE kind = 0;
 
 CREATE TABLE IF NOT EXISTS blob_locations (
 	blob_id      BLOB NOT NULL,
@@ -101,17 +102,22 @@ CREATE TABLE IF NOT EXISTS outbox_events (
 
 CREATE TABLE IF NOT EXISTS transfer_queue (
 	id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+	direction          TEXT NOT NULL DEFAULT 'upload',
 	local_path         TEXT NOT NULL,
-	logical_path       TEXT NOT NULL UNIQUE,
+	logical_path       TEXT NOT NULL,
 	state              TEXT NOT NULL,
 	size               INTEGER NOT NULL,
 	mtime_ns           INTEGER NOT NULL,
 	content_hash       BLOB,
+	chunk_size         INTEGER NOT NULL DEFAULT 0,
+	part_path          TEXT NOT NULL DEFAULT '',
+	part_mtime_ns      INTEGER NOT NULL DEFAULT 0,
 	done_chunks_blob   BLOB,
 	staged_pack_id     TEXT,
 	refs_blob          BLOB,
 	error              TEXT NOT NULL DEFAULT '',
-	updated_at         INTEGER NOT NULL
+	updated_at         INTEGER NOT NULL,
+	UNIQUE(direction, logical_path)
 );
 `
 
@@ -188,18 +194,59 @@ func OpenIndex(stateDir string) (*Index, error) {
 				_ = db.Close()
 				return nil, err
 			}
-		} else if userVer == 1 {
-			alters := []string{
-				`ALTER TABLE blob_locations ADD COLUMN gc_state INTEGER NOT NULL DEFAULT 0`,
-				`ALTER TABLE blob_locations ADD COLUMN gc_marked_hlc INTEGER NOT NULL DEFAULT 0`,
-				`ALTER TABLE blob_locations ADD COLUMN gc_hlc INTEGER NOT NULL DEFAULT 0`,
-				`ALTER TABLE blob_locations ADD COLUMN gc_device_id TEXT NOT NULL DEFAULT ''`,
+		} else {
+			if userVer < 2 {
+				alters := []string{
+					`ALTER TABLE blob_locations ADD COLUMN gc_state INTEGER NOT NULL DEFAULT 0`,
+					`ALTER TABLE blob_locations ADD COLUMN gc_marked_hlc INTEGER NOT NULL DEFAULT 0`,
+					`ALTER TABLE blob_locations ADD COLUMN gc_hlc INTEGER NOT NULL DEFAULT 0`,
+					`ALTER TABLE blob_locations ADD COLUMN gc_device_id TEXT NOT NULL DEFAULT ''`,
+				}
+				for _, q := range alters {
+					if _, err := tx.Exec(q); err != nil {
+						_ = tx.Rollback()
+						_ = db.Close()
+						return nil, err
+					}
+				}
 			}
-			for _, q := range alters {
-				if _, err := tx.Exec(q); err != nil {
-					_ = tx.Rollback()
-					_ = db.Close()
-					return nil, err
+			if userVer < 3 {
+				mig := []string{
+					`CREATE INDEX IF NOT EXISTS idx_entries_hash ON entries(content_hash) WHERE kind = 0`,
+					`CREATE TABLE IF NOT EXISTS transfer_queue_v3 (
+						id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+						direction          TEXT NOT NULL DEFAULT 'upload',
+						local_path         TEXT NOT NULL,
+						logical_path       TEXT NOT NULL,
+						state              TEXT NOT NULL,
+						size               INTEGER NOT NULL,
+						mtime_ns           INTEGER NOT NULL,
+						content_hash       BLOB,
+						chunk_size         INTEGER NOT NULL DEFAULT 0,
+						part_path          TEXT NOT NULL DEFAULT '',
+						part_mtime_ns      INTEGER NOT NULL DEFAULT 0,
+						done_chunks_blob   BLOB,
+						staged_pack_id     TEXT,
+						refs_blob          BLOB,
+						error              TEXT NOT NULL DEFAULT '',
+						updated_at         INTEGER NOT NULL,
+						UNIQUE(direction, logical_path)
+					)`,
+					`INSERT OR IGNORE INTO transfer_queue_v3(
+						id, direction, local_path, logical_path, state, size, mtime_ns,
+						content_hash, done_chunks_blob, staged_pack_id, refs_blob, error, updated_at
+					) SELECT id, 'upload', local_path, logical_path, state, size, mtime_ns,
+						content_hash, done_chunks_blob, staged_pack_id, refs_blob, error, updated_at
+					FROM transfer_queue`,
+					`DROP TABLE transfer_queue`,
+					`ALTER TABLE transfer_queue_v3 RENAME TO transfer_queue`,
+				}
+				for _, q := range mig {
+					if _, err := tx.Exec(q); err != nil {
+						_ = tx.Rollback()
+						_ = db.Close()
+						return nil, err
+					}
 				}
 			}
 		}
@@ -664,12 +711,16 @@ func (idx *Index) ProtectedBlobIDs() (map[[32]byte]struct{}, error) {
 			if len(blob) == 0 {
 				continue
 			}
-			refs, derr := DecodeRefs(blob)
-			if derr != nil {
+			if refs, derr := DecodeRefs(blob); derr == nil {
+				for _, r := range refs {
+					out[r.BlobID] = struct{}{}
+				}
 				continue
 			}
-			for _, r := range refs {
-				out[r.BlobID] = struct{}{}
+			if ids := extractCheckpointBlobIDs(blob); len(ids) > 0 {
+				for _, id := range ids {
+					out[id] = struct{}{}
+				}
 			}
 		}
 	}
@@ -677,14 +728,200 @@ func (idx *Index) ProtectedBlobIDs() (map[[32]byte]struct{}, error) {
 	return out, nil
 }
 
-// AddTransferQueueBlobs is a small test/S7 helper inserting a transfer_queue row.
+// TransferItem describes a resumable upload or download row in transfer_queue.
+type TransferItem struct {
+	Direction      string // "upload" | "download"
+	LocalPath      string
+	LogicalPath    string
+	State          string
+	Size           int64
+	ModTimeNS      int64
+	ContentHash    [32]byte
+	HasHash        bool
+	ChunkSize      int64
+	PartPath       string
+	PartModTimeNS  int64
+	DoneChunksBlob []byte
+	StagedPackID   string
+	RefsBlob       []byte
+	Error          string
+	UpdatedAt      int64
+}
+
+// GetTransferItem fetches a transfer_queue row by (direction, logicalPath).
+func (idx *Index) GetTransferItem(direction, logicalPath string) (TransferItem, bool, error) {
+	row := idx.db.QueryRow(`
+		SELECT direction, local_path, logical_path, state, size, mtime_ns, content_hash,
+		       chunk_size, part_path, part_mtime_ns, done_chunks_blob, staged_pack_id,
+		       refs_blob, error, updated_at
+		FROM transfer_queue
+		WHERE direction = ? AND logical_path = ?`, direction, logicalPath)
+	var it TransferItem
+	var hashRaw []byte
+	var staged sql.NullString
+	err := row.Scan(
+		&it.Direction, &it.LocalPath, &it.LogicalPath, &it.State, &it.Size, &it.ModTimeNS,
+		&hashRaw, &it.ChunkSize, &it.PartPath, &it.PartModTimeNS, &it.DoneChunksBlob,
+		&staged, &it.RefsBlob, &it.Error, &it.UpdatedAt,
+	)
+	if err == sql.ErrNoRows {
+		return TransferItem{}, false, nil
+	}
+	if err != nil {
+		return TransferItem{}, false, err
+	}
+	if len(hashRaw) == 32 {
+		copy(it.ContentHash[:], hashRaw)
+		it.HasHash = true
+	}
+	if staged.Valid {
+		it.StagedPackID = staged.String
+	}
+	return it, true, nil
+}
+
+// UpsertTransferItem inserts or replaces a transfer_queue row.
+func (idx *Index) UpsertTransferItem(it TransferItem) error {
+	var hashParam any
+	if it.HasHash {
+		h := make([]byte, 32)
+		copy(h, it.ContentHash[:])
+		hashParam = h
+	}
+	updatedAt := it.UpdatedAt
+	if updatedAt == 0 {
+		updatedAt = time.Now().Unix()
+	}
+	dir := it.Direction
+	if dir == "" {
+		dir = "upload"
+	}
+	_, err := idx.db.Exec(`
+		INSERT INTO transfer_queue(
+			direction, local_path, logical_path, state, size, mtime_ns, content_hash,
+			chunk_size, part_path, part_mtime_ns, done_chunks_blob, staged_pack_id,
+			refs_blob, error, updated_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(direction, logical_path) DO UPDATE SET
+			local_path=excluded.local_path,
+			state=excluded.state,
+			size=excluded.size,
+			mtime_ns=excluded.mtime_ns,
+			content_hash=excluded.content_hash,
+			chunk_size=excluded.chunk_size,
+			part_path=excluded.part_path,
+			part_mtime_ns=excluded.part_mtime_ns,
+			done_chunks_blob=excluded.done_chunks_blob,
+			staged_pack_id=excluded.staged_pack_id,
+			refs_blob=excluded.refs_blob,
+			error=excluded.error,
+			updated_at=excluded.updated_at
+	`, dir, it.LocalPath, it.LogicalPath, it.State, it.Size, it.ModTimeNS, hashParam,
+		it.ChunkSize, it.PartPath, it.PartModTimeNS, it.DoneChunksBlob, it.StagedPackID,
+		it.RefsBlob, it.Error, updatedAt)
+	return err
+}
+
+// DeleteTransferItem removes a transfer_queue row by (direction, logicalPath).
+func (idx *Index) DeleteTransferItem(direction, logicalPath string) error {
+	_, err := idx.db.Exec(`DELETE FROM transfer_queue WHERE direction = ? AND logical_path = ?`, direction, logicalPath)
+	return err
+}
+
+// LookupLiveBlobLocation returns one BlobGCLive location for blobID, if any.
+func (idx *Index) LookupLiveBlobLocation(blobID [32]byte) (BlobRecord, bool, error) {
+	rows, err := idx.db.Query(`
+		SELECT blob_id, release_tag, enc_size, plain_size, kind, hlc_packed, device_id,
+		       gc_state, gc_marked_hlc, gc_hlc, gc_device_id
+		FROM blob_locations
+		WHERE blob_id = ? AND gc_state = ?
+		ORDER BY release_tag ASC
+		LIMIT 1`, blobID[:], BlobGCLive)
+	if err != nil {
+		return BlobRecord{}, false, err
+	}
+	defer rows.Close()
+	list, err := scanBlobs(rows)
+	if err != nil {
+		return BlobRecord{}, false, err
+	}
+	if len(list) == 0 {
+		return BlobRecord{}, false, nil
+	}
+	return list[0], true, nil
+}
+
+// LookupLiveEntryByHash returns a live KindFile entry matching hash whose
+// referenced blobs all have at least one BlobGCLive location.
+func (idx *Index) LookupLiveEntryByHash(hash [32]byte) (FileEntry, bool, error) {
+	rows, err := idx.db.Query(`
+		SELECT path, kind, size, mode, mtime_ns, content_hash, chunk_algo, refs_blob, hlc_packed, device_id
+		FROM entries
+		WHERE content_hash = ? AND kind = ?
+		ORDER BY hlc_packed DESC
+		LIMIT 8`, hash[:], KindFile)
+	if err != nil {
+		return FileEntry{}, false, err
+	}
+	entries, err := scanEntries(rows)
+	_ = rows.Close()
+	if err != nil {
+		return FileEntry{}, false, err
+	}
+	for _, e := range entries {
+		if e.Size == 0 {
+			return e, true, nil
+		}
+		allLive := true
+		for _, r := range e.Refs {
+			_, ok, lerr := idx.LookupLiveBlobLocation(r.BlobID)
+			if lerr != nil {
+				return FileEntry{}, false, lerr
+			}
+			if !ok {
+				allLive = false
+				break
+			}
+		}
+		if allLive && len(e.Refs) > 0 {
+			return e, true, nil
+		}
+	}
+	return FileEntry{}, false, nil
+}
+
+// AddTransferQueueBlobs is a small test/S7 helper inserting an upload transfer_queue row.
 func (idx *Index) AddTransferQueueBlobs(localPath, logicalPath, state string, refsBlob, doneChunksBlob []byte) error {
 	_, err := idx.db.Exec(`
-		INSERT INTO transfer_queue(local_path, logical_path, state, size, mtime_ns, refs_blob, done_chunks_blob, updated_at)
-		VALUES(?, ?, ?, 0, 0, ?, ?, ?)
-		ON CONFLICT(logical_path) DO UPDATE SET state=excluded.state, refs_blob=excluded.refs_blob, done_chunks_blob=excluded.done_chunks_blob, updated_at=excluded.updated_at
+		INSERT INTO transfer_queue(direction, local_path, logical_path, state, size, mtime_ns, refs_blob, done_chunks_blob, updated_at)
+		VALUES('upload', ?, ?, ?, 0, 0, ?, ?, ?)
+		ON CONFLICT(direction, logical_path) DO UPDATE SET state=excluded.state, refs_blob=excluded.refs_blob, done_chunks_blob=excluded.done_chunks_blob, updated_at=excluded.updated_at
 	`, localPath, logicalPath, state, refsBlob, doneChunksBlob, time.Now().Unix())
 	return err
+}
+
+// extractCheckpointBlobIDs reads blob_id[32] entries from a GHC1 ChunkCheckpoint
+// without importing internal/engine (keeps dependency DAG acyclic).
+// Header: "GHC1"(4) + ver(1) + flags(1) + reserved(2) + hash(32) + totalSize(8) + chunkSize(8) + count(4) = 60 bytes.
+// Entry: index(4) + blobID(32) + offset(8) + plainLen(8) + encLen(8) + state(1) + tagLen(2) + tag(tagLen) + uploadedAt(8).
+func extractCheckpointBlobIDs(raw []byte) [][32]byte {
+	if len(raw) < 60 || string(raw[:4]) != "GHC1" || raw[4] != 1 {
+		return nil
+	}
+	count := int(uint32(raw[56]) | uint32(raw[57])<<8 | uint32(raw[58])<<16 | uint32(raw[59])<<24)
+	off := 60
+	var out [][32]byte
+	for i := 0; i < count; i++ {
+		if off+63 > len(raw) {
+			break
+		}
+		var id [32]byte
+		copy(id[:], raw[off+4:off+36])
+		out = append(out, id)
+		tagLen := int(uint16(raw[off+61]) | uint16(raw[off+62])<<8)
+		off += 63 + tagLen + 8
+	}
+	return out
 }
 
 // ListDeviceLastHLC returns the highest observed HLC per device in applied_events.

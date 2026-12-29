@@ -61,9 +61,55 @@ type SyncResult struct {
 	Warnings        []string
 }
 
-// Sync flushes pending outbox events, bootstraps/merges non-dominated snapshots,
-// replays all un-applied remote events (quarantining future-clock or pre-floor
-// events), and reports any file-vs-directory hierarchy conflicts.
+// SyncPull bootstraps/merges non-dominated snapshots and replays all un-applied
+// remote events (including OpBlobState) WITHOUT flushing local outbox_events.
+func (m *Manager) SyncPull(ctx context.Context) (SyncResult, error) {
+	lk, err := AcquireLock(m.StateDir)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	defer lk.Release()
+	return m.SyncPullWithLockHeld(ctx)
+}
+
+// SyncPullWithLockHeld runs SyncPull assuming the caller already holds manifest.lock.
+func (m *Manager) SyncPullWithLockHeld(ctx context.Context) (SyncResult, error) {
+	var res SyncResult
+
+	snapsMerged, err := m.bootstrapSnapshotsLocked(ctx)
+	if err != nil {
+		return res, err
+	}
+	res.SnapshotsMerged = snapsMerged
+
+	applied, quarantined, warnings, err := m.replayEventsLocked(ctx)
+	if err != nil {
+		return res, err
+	}
+	res.EventsApplied = applied
+	res.Quarantined = quarantined
+	res.Warnings = warnings
+
+	conflicts, err := m.Index.ValidateTreeConflicts()
+	if err != nil {
+		return res, err
+	}
+	res.Conflicts = conflicts
+	return res, nil
+}
+
+// FlushOutbox uploads all pending durable local outbox events in seq order.
+func (m *Manager) FlushOutbox(ctx context.Context) (int, error) {
+	lk, err := AcquireLock(m.StateDir)
+	if err != nil {
+		return 0, err
+	}
+	defer lk.Release()
+	return m.flushOutboxLocked(ctx)
+}
+
+// Sync runs SyncPull followed by FlushOutbox so remote OpBlobState updates are
+// always observed before any queued offline outbox event is published.
 func (m *Manager) Sync(ctx context.Context) (SyncResult, error) {
 	lk, err := AcquireLock(m.StateDir)
 	if err != nil {
@@ -73,40 +119,94 @@ func (m *Manager) Sync(ctx context.Context) (SyncResult, error) {
 	return m.SyncWithLockHeld(ctx)
 }
 
-// SyncWithLockHeld runs Sync assuming the caller already holds manifest.lock.
+// SyncWithLockHeld runs SyncPull then FlushOutbox assuming manifest.lock is held.
 func (m *Manager) SyncWithLockHeld(ctx context.Context) (SyncResult, error) {
-	var res SyncResult
-
-	// 1. Flush any durable local outbox events first.
+	res, err := m.SyncPullWithLockHeld(ctx)
+	if err != nil {
+		return res, err
+	}
 	pushed, err := m.flushOutboxLocked(ctx)
 	if err != nil {
 		return res, err
 	}
 	res.EventsPushed = pushed
-
-	// 2. Discover & merge all non-dominated snapshots.
-	snapsMerged, err := m.bootstrapSnapshotsLocked(ctx)
-	if err != nil {
-		return res, err
-	}
-	res.SnapshotsMerged = snapsMerged
-
-	// 3. Replay all un-applied events across per-device meta-<devID>-NNNNN releases.
-	applied, quarantined, warnings, err := m.replayEventsLocked(ctx)
-	if err != nil {
-		return res, err
-	}
-	res.EventsApplied = applied
-	res.Quarantined = quarantined
-	res.Warnings = warnings
-
-	// 4. Detect POSIX file-vs-directory conflicts.
-	conflicts, err := m.Index.ValidateTreeConflicts()
-	if err != nil {
-		return res, err
-	}
-	res.Conflicts = conflicts
 	return res, nil
+}
+
+// ReplaceOutboxWithNoop replaces an un-uploaded outbox event seq with an empty
+// GHM1 event (OpCount == 0) so SeqSet remains contiguous after discarding a
+// retired-blob outbox event.
+func (m *Manager) ReplaceOutboxWithNoop(ctx context.Context, seq uint64) error {
+	lk, err := AcquireLock(m.StateDir)
+	if err != nil {
+		return err
+	}
+	defer lk.Release()
+
+	list, err := m.Index.ListOutbox()
+	if err != nil {
+		return err
+	}
+	var target *OutboxRecord
+	for i := range list {
+		if list[i].Seq == seq {
+			target = &list[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil
+	}
+
+	ev := &Event{
+		DeviceID: m.DeviceID,
+		Seq:      target.Seq,
+		HLC:      target.HLC,
+		Ops:      nil,
+	}
+	plain, err := EncodeEvent(ev)
+	if err != nil {
+		return err
+	}
+	enc, err := EncryptMetaBlob(m.Keyring, "meta", target.AssetName, plain)
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(target.EncPath, enc); err != nil {
+		return err
+	}
+	target.EncSize = int64(len(enc))
+	target.LastError = ""
+	if err := m.Index.DeleteOutbox(target.Seq); err != nil {
+		return err
+	}
+	if err := m.Index.RecordOutboxEvent(*target); err != nil {
+		return err
+	}
+	_, err = m.uploadOutboxRecord(ctx, *target)
+	return err
+}
+
+// MarkOutboxUploadedRemote marks a pending outbox row as applied locally when
+// store.Head confirms it was already uploaded remotely.
+func (m *Manager) MarkOutboxUploadedRemote(rec OutboxRecord) error {
+	data, err := os.ReadFile(rec.EncPath)
+	if err != nil {
+		return err
+	}
+	plain, err := DecryptMetaBlob(m.Keyring, "meta", rec.AssetName, data, MaxEventPlainBytes)
+	if err != nil {
+		return err
+	}
+	ev, err := DecodeEvent(plain)
+	if err != nil {
+		return err
+	}
+	if err := m.Index.ApplyEvent(rec.AssetName, rec.ReleaseTag, ev, ev.HLC); err != nil {
+		return err
+	}
+	_ = os.Remove(rec.EncPath)
+	return m.Index.DeleteOutbox(rec.Seq)
 }
 
 // CommitBatch validates ops, persists an immutable encrypted GHM1 event in the
