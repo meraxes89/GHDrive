@@ -312,7 +312,10 @@ func (e *Engine) uploadPackGroup(
 			}
 			baseLogical := stats.bytesLogical.Load()
 			baseWire := stats.bytesWire.Load()
-			packPlain := pr.TotalLen
+			var packLogical int64
+			for _, pf := range pending {
+				packLogical += pf.sf.Size
+			}
 			emit(ProgressEvent{
 				Time:           e.now(),
 				Phase:          "pack",
@@ -325,15 +328,15 @@ func (e *Engine) uploadPackGroup(
 				ItemID:         packItemID,
 				ItemState:      "active",
 				ItemBytesDone:  0,
-				ItemBytesTotal: packPlain,
+				ItemBytesTotal: packLogical,
 			})
 			out, perr := e.putEncryptedBlob(ctx, pr.BlobID, encBuf, stats, func(sent, total int64) {
 				var scaled int64
 				if total > 0 {
-					scaled = int64(float64(packPlain) * (float64(sent) / float64(total)))
+					scaled = int64(float64(packLogical) * (float64(sent) / float64(total)))
 				}
-				if scaled > packPlain {
-					scaled = packPlain
+				if scaled > packLogical {
+					scaled = packLogical
 				}
 				emit(ProgressEvent{
 					Time:           e.now(),
@@ -347,7 +350,7 @@ func (e *Engine) uploadPackGroup(
 					ItemID:         packItemID,
 					ItemState:      "active",
 					ItemBytesDone:  scaled,
-					ItemBytesTotal: packPlain,
+					ItemBytesTotal: packLogical,
 				})
 			})
 			_ = encBuf.Close()
@@ -409,6 +412,10 @@ func (e *Engine) uploadPackGroup(
 			stats.filesDone.Add(1)
 		}
 
+		var packLogicalDone int64
+		for _, pf := range pending {
+			packLogicalDone += pf.sf.Size
+		}
 		unit := commitUnit{
 			ops:       ops,
 			blobCount: 1,
@@ -426,8 +433,8 @@ func (e *Engine) uploadPackGroup(
 			FilesDone:      int(stats.filesDone.Load()),
 			ItemID:         fmt.Sprintf("pack:%x", pr.BlobID[:8]),
 			ItemState:      "done",
-			ItemBytesDone:  pr.TotalLen,
-			ItemBytesTotal: pr.TotalLen,
+			ItemBytesDone:  packLogicalDone,
+			ItemBytesTotal: packLogicalDone,
 		})
 		return committer.add(ctx, unit)
 	}
