@@ -58,6 +58,7 @@ func newSetupCmd(rc *rootContext) *cobra.Command {
 						Out:     rc.streams.Err,
 						InFD:    rc.streams.InFD,
 						IsTTYIn: rc.streams.IsTTYIn,
+						tui:     maybeTUIPrompter(rc.streams),
 					},
 					Streams:    rc.streams,
 					ConfigPath: cfgPath,
@@ -79,6 +80,7 @@ func newSetupCmd(rc *rootContext) *cobra.Command {
 					Out:     rc.streams.Err,
 					InFD:    rc.streams.InFD,
 					IsTTYIn: rc.streams.IsTTYIn,
+					tui:     maybeTUIPrompter(rc.streams),
 				},
 				Streams:    rc.streams,
 				ConfigPath: cfgPath,
@@ -93,6 +95,13 @@ func newSetupCmd(rc *rootContext) *cobra.Command {
 	f.BoolVar(&rotateToken, "rotate-token", false, "Verify and update GHDRIVE_TOKEN only")
 	f.BoolVar(&tokenStdin, "token-stdin", false, "Read replacement token from stdin (with --rotate-token)")
 	return cmd
+}
+
+func maybeTUIPrompter(streams IOStreams) *tuiPrompter {
+	if !streams.IsTTYIn || os.Getenv("TERM") == "dumb" {
+		return nil
+	}
+	return newTUIPrompter(streams.Err)
 }
 
 func resolveSetupConfigPath(explicitEnv string) (string, error) {

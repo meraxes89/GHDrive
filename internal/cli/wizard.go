@@ -24,14 +24,122 @@ type Choice struct {
 	Label string
 }
 
-// Prompter handles interactive prompts without mixing a bufio.Reader ahead of
-// raw-FD term.ReadPassword calls.
+// Prompter handles interactive prompts. When tui is set (real TTY), prompts
+// render via charmbracelet/huh + lipgloss; otherwise they use raw FD reads
+// without mixing a bufio.Reader ahead of term.ReadPassword calls.
 type Prompter struct {
 	In         io.Reader
 	Out        io.Writer
 	InFD       int
 	IsTTYIn    bool
 	ReadSecret func(prompt string) ([]byte, error)
+	tui        *tuiPrompter
+}
+
+func (p *Prompter) banner(title, subtitle string) {
+	if p.tui != nil {
+		p.tui.Banner(title, subtitle)
+		return
+	}
+	fmt.Fprintf(p.Out, "\n%s\n", title)
+	if subtitle != "" {
+		fmt.Fprintf(p.Out, "%s\n", subtitle)
+	}
+}
+
+func (p *Prompter) step(label string) {
+	if p.tui != nil {
+		p.tui.Step(label)
+		return
+	}
+	fmt.Fprintf(p.Out, "\n%s\n", label)
+}
+
+func (p *Prompter) note(text string) {
+	if p.tui != nil {
+		p.tui.Note(text)
+		return
+	}
+	fmt.Fprintln(p.Out, text)
+}
+
+func (p *Prompter) success(text string) {
+	if p.tui != nil {
+		p.tui.Success(text)
+		return
+	}
+	fmt.Fprintln(p.Out, text)
+}
+
+func (p *Prompter) warning(text string) {
+	if p.tui != nil {
+		p.tui.Warning(text)
+		return
+	}
+	fmt.Fprintf(p.Out, "warning: %s\n", text)
+}
+
+func (p *Prompter) errorCard(headline, hint string) {
+	if p.tui != nil {
+		p.tui.ErrorCard(headline, hint)
+		return
+	}
+	fmt.Fprintln(p.Out, headline)
+	if hint != "" {
+		fmt.Fprintln(p.Out, hint)
+	}
+}
+
+func (p *Prompter) summaryCard(title string, rows [][2]string) {
+	if p.tui != nil {
+		p.tui.SummaryCard(title, rows)
+		return
+	}
+	fmt.Fprintf(p.Out, "\n%s:\n", title)
+	maxK := 0
+	for _, r := range rows {
+		if len(r[0]) > maxK {
+			maxK = len(r[0])
+		}
+	}
+	for _, r := range rows {
+		fmt.Fprintf(p.Out, "  %-*s  %s\n", maxK, r[0]+":", r[1])
+	}
+}
+
+func validateRepoSlug(s string) error {
+	s = strings.TrimSpace(s)
+	owner, name, ok := strings.Cut(s, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || strings.ContainsAny(s, " \t\r\n") {
+		return errors.New("enter owner/name (example: alice/my-backup)")
+	}
+	return nil
+}
+
+func (p *Prompter) inputValidated(prompt, desc, defaultVal, placeholder string, validate func(string) error) (string, error) {
+	if p.tui != nil {
+		return p.tui.Input(prompt, desc, defaultVal, placeholder, validate)
+	}
+	for {
+		val, err := p.Input(prompt, defaultVal)
+		if err != nil {
+			return "", err
+		}
+		if validate != nil {
+			if verr := validate(val); verr != nil {
+				fmt.Fprintf(p.Out, "Invalid input: %v\n", verr)
+				continue
+			}
+		}
+		return val, nil
+	}
+}
+
+func (p *Prompter) readHiddenWithDesc(prompt, desc, placeholder string) ([]byte, error) {
+	if p.tui != nil && p.ReadSecret == nil {
+		return p.tui.Password(prompt, desc, placeholder, nil)
+	}
+	return p.readHidden(prompt)
 }
 
 func (p *Prompter) readLineRaw() (string, error) {
@@ -62,6 +170,9 @@ func (p *Prompter) readLineRaw() (string, error) {
 
 // Input prompts for a single line with an optional default value on Enter.
 func (p *Prompter) Input(prompt, defaultVal string) (string, error) {
+	if p.tui != nil {
+		return p.tui.Input(prompt, "", defaultVal, "", nil)
+	}
 	if defaultVal != "" {
 		fmt.Fprintf(p.Out, "%s [%s]: ", prompt, defaultVal)
 	} else {
@@ -79,6 +190,9 @@ func (p *Prompter) Input(prompt, defaultVal string) (string, error) {
 
 // Confirm prompts [Y/n] or [y/N] depending on defaultYes.
 func (p *Prompter) Confirm(prompt string, defaultYes bool) (bool, error) {
+	if p.tui != nil {
+		return p.tui.Confirm(prompt, defaultYes)
+	}
 	hint := "y/N"
 	if defaultYes {
 		hint = "Y/n"
@@ -105,6 +219,9 @@ func (p *Prompter) Confirm(prompt string, defaultYes bool) (bool, error) {
 
 // Choose displays numbered/keyed options and returns the selected Choice.Key.
 func (p *Prompter) Choose(prompt string, options []Choice, defaultKey string) (string, error) {
+	if p.tui != nil {
+		return p.tui.Choose(prompt, options, defaultKey)
+	}
 	fmt.Fprintln(p.Out, prompt)
 	valid := make(map[string]bool, len(options))
 	for _, opt := range options {
@@ -273,10 +390,17 @@ func RunSetupWizard(ctx context.Context, deps SetupDeps) error {
 	warnIfInsideGitRepo(out, deps.ConfigPath)
 
 	// If config already exists, present the rclone-style lifecycle menu.
-	if _, err := os.Stat(deps.ConfigPath); err == nil {
-		return runLifecycleMenu(ctx, deps)
+	var err error
+	if _, statErr := os.Stat(deps.ConfigPath); statErr == nil {
+		err = runLifecycleMenu(ctx, deps)
+	} else {
+		err = runFirstTimeWizard(ctx, deps)
 	}
-	return runFirstTimeWizard(ctx, deps)
+	if errors.Is(err, ErrSetupAborted) {
+		p.note("Setup cancelled — nothing was written.")
+		return nil
+	}
+	return err
 }
 
 func warnIfInsideGitRepo(out io.Writer, cfgPath string) {
@@ -350,35 +474,39 @@ func runLifecycleMenu(ctx context.Context, deps SetupDeps) error {
 
 func rotateTokenInteractive(ctx context.Context, deps SetupDeps, repo string) error {
 	p := deps.Prompter
-	out := p.Out
 	if repo == "" {
 		return usageErr("no GHDRIVE_REPO configured in %s", deps.ConfigPath)
 	}
 	for {
-		tok, err := p.readHidden("New GitHub token: ")
+		tok, err := p.readHiddenWithDesc(
+			"New GitHub token (hidden)",
+			"Paste your replacement token and press Enter — characters are masked.",
+			"github_pat_...",
+		)
 		if err != nil {
 			return err
 		}
 		tokStr := strings.TrimSpace(string(tok))
 		zeroBytes(tok)
 		if tokStr == "" {
-			fmt.Fprintln(out, "Token cannot be empty. Try again.")
+			p.warning("Token cannot be empty. Try again.")
 			continue
 		}
 		cfg, err := buildTempGitHubConfig(repo, tokStr, deps.StateDir)
 		if err != nil {
-			fmt.Fprintf(out, "Invalid config: %v\n", err)
+			p.errorCard("Invalid configuration", err.Error())
 			continue
 		}
 		store, err := deps.StoreFactory(cfg)
 		if err != nil {
-			fmt.Fprintf(out, "Error: %v\n", err)
+			p.errorCard("Error creating client", err.Error())
 			continue
 		}
 		verr := store.VerifyAccess(ctx)
 		_ = store.Close()
 		if verr != nil {
-			fmt.Fprintf(out, "Token check failed: %v\nCheck Contents: Read and write permission and try again.\n", verr)
+			headline, hint := ClassifyAccessError(verr)
+			p.errorCard(headline, hint)
 			continue
 		}
 		if err := config.UpdateEnvKeys(deps.ConfigPath, config.EnvPatch{
@@ -386,7 +514,7 @@ func rotateTokenInteractive(ctx context.Context, deps SetupDeps, repo string) er
 		}); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Updated GHDRIVE_TOKEN in %s (%s, verified)\n", deps.ConfigPath, maskToken(tokStr))
+		p.success(fmt.Sprintf("Updated GHDRIVE_TOKEN in %s (%s, verified)", deps.ConfigPath, maskToken(tokStr)))
 		return nil
 	}
 }
@@ -438,10 +566,10 @@ func changeKeyStorageInteractive(deps SetupDeps, vals map[string]string) error {
 
 func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 	p := deps.Prompter
-	out := p.Out
 
-	fmt.Fprintln(out, "\nWelcome to GHDrive setup!")
-	modeStr, err := p.Choose("Choose how to set up GHDrive:", []Choice{
+	p.banner("GHDrive Setup", "Encrypted backups stored on GitHub Releases. Press Esc or Ctrl+C to cancel.")
+	p.step("Step 1 of 4 — Choose setup mode")
+	modeStr, err := p.Choose("How would you like to set up GHDrive?", []Choice{
 		{Key: "1", Label: "Try GHDrive locally (offline sandbox, no GitHub needed)"},
 		{Key: "2", Label: "Set up a NEW encrypted GitHub vault (first device)"},
 		{Key: "3", Label: "Connect a SECOND device to an existing vault"},
@@ -469,6 +597,7 @@ func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 	}()
 
 	// Step 2: Backend coordinates & live pre-flight.
+	p.step("Step 2 of 4 — Storage backend")
 	if isLocal {
 		defDir := filepath.Join(filepath.Dir(deps.ConfigPath), "sandbox-store")
 		localDir, err = p.Input("Local sandbox folder", defDir)
@@ -504,42 +633,87 @@ func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 		}
 		isNewVault = !hasVault
 	} else {
-		fmt.Fprintln(out, "\nFine-grained GitHub token steps:")
-		fmt.Fprintln(out, "  1) GitHub -> Settings -> Developer settings -> Fine-grained tokens")
-		fmt.Fprintln(out, "  2) Repository access: Only select repositories -> pick private repo")
-		fmt.Fprintln(out, "  3) Repository permissions: Contents = Read and write")
+		p.note("Fine-grained GitHub token steps:")
+		p.note("  1) GitHub -> Settings -> Developer settings -> Fine-grained tokens")
+		p.note("  2) Repository access: Only select repositories -> pick a private repo")
+		p.note("  3) Repository permissions: Contents = Read and write")
+
+		needRepo := true
+		needToken := true
+		var curTok string
 
 		for {
-			repo, err = p.Input("GitHub repository (owner/name)", repo)
-			if err != nil {
-				return err
-			}
-			owner, name, ok := strings.Cut(repo, "/")
-			if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-				fmt.Fprintln(out, "Please enter a valid owner/name (example: alice/my-backup).")
-				continue
-			}
-
-			tokBytes, err := p.readHidden("GitHub token (hidden): ")
-			if err != nil {
-				return err
-			}
-			tok := strings.TrimSpace(string(tokBytes))
-			zeroBytes(tokBytes)
-			if tok == "" {
-				fmt.Fprintln(out, "Token cannot be empty. Try again.")
-				continue
+			if needRepo {
+				candRepo, rerr := p.inputValidated(
+					"GitHub repository (owner/name)",
+					"Example: alice/my-backup",
+					repo,
+					"alice/my-backup",
+					validateRepoSlug,
+				)
+				if rerr != nil {
+					return rerr
+				}
+				repo = candRepo
+				needRepo = false
 			}
 
-			candCfg, err := buildTempGitHubConfig(repo, tok, deps.StateDir)
+			if needToken {
+				tokBytes, terr := p.readHiddenWithDesc(
+					"GitHub token (hidden)",
+					"Paste your token and press Enter — characters are hidden/masked.",
+					"github_pat_...",
+				)
+				if terr != nil {
+					return terr
+				}
+				tok := strings.TrimSpace(string(tokBytes))
+				zeroBytes(tokBytes)
+				if tok == "" {
+					p.warning("Token cannot be empty. Try again.")
+					continue
+				}
+				curTok = tok
+				needToken = false
+			}
+
+			candCfg, err := buildTempGitHubConfig(repo, curTok, deps.StateDir)
 			if err != nil {
-				fmt.Fprintf(out, "Invalid config: %v\n", err)
+				p.errorCard("Invalid configuration", err.Error())
+				needRepo = true
 				continue
 			}
 			candStore, err := deps.StoreFactory(candCfg)
 			if err != nil {
-				fmt.Fprintf(out, "Error creating client: %v\n", err)
+				p.errorCard("Error creating GitHub client", err.Error())
+				needRepo = true
 				continue
+			}
+
+			// Helper for recovery choice menu after a connection/access error.
+			askRecovery := func(headline, hint string) (retry bool, abort bool, recErr error) {
+				p.errorCard(headline, hint)
+				act, cerr := p.Choose("What would you like to do?", []Choice{
+					{Key: "r", Label: "Retry connection with the same details"},
+					{Key: "e", Label: "Edit repository (" + repo + ")"},
+					{Key: "t", Label: "Edit GitHub token"},
+					{Key: "q", Label: "Quit setup (nothing written)"},
+				}, "r")
+				if cerr != nil {
+					return false, false, cerr
+				}
+				switch act {
+				case "e":
+					needRepo = true
+					return true, false, nil
+				case "t":
+					needToken = true
+					return true, false, nil
+				case "q":
+					return false, true, nil
+				default:
+					return true, false, nil
+				}
 			}
 
 			// Inspect repo visibility & permissions when using GitHubReleaseStore.
@@ -547,22 +721,47 @@ func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 				info, ierr := gh.InspectRepo(ctx)
 				if ierr != nil {
 					_ = candStore.Close()
-					fmt.Fprintf(out, "Access check failed: %v\nVerify repo name and token permissions, then try again.\n", ierr)
-					continue
+					headline, hint := ClassifyAccessError(ierr)
+					retry, abort, rerr := askRecovery(headline, hint)
+					if rerr != nil {
+						return rerr
+					}
+					if abort {
+						return ErrSetupAborted
+					}
+					if retry {
+						continue
+					}
 				}
 				if info.Archived {
 					_ = candStore.Close()
-					fmt.Fprintln(out, "Repository is archived (read-only). Pick an active repository.")
-					continue
+					retry, abort, rerr := askRecovery("Repository is archived (read-only)", "Pick an active repository.")
+					if rerr != nil {
+						return rerr
+					}
+					if abort {
+						return ErrSetupAborted
+					}
+					if retry {
+						continue
+					}
 				}
 				if !info.CanPush {
 					_ = candStore.Close()
-					fmt.Fprintln(out, "Token lacks write permission. Enable Contents: Read and write and try again.")
-					continue
+					retry, abort, rerr := askRecovery("Token lacks write permission", "Enable Contents: Read and write on this repository and try again.")
+					if rerr != nil {
+						return rerr
+					}
+					if abort {
+						return ErrSetupAborted
+					}
+					if retry {
+						continue
+					}
 				}
 				isPrivate = info.Private
 				if !info.Private && isNewVault {
-					fmt.Fprintln(out, "warning: This repository is PUBLIC (volume counts & blob sizes will be visible).")
+					p.warning("This repository is PUBLIC (volume counts & blob sizes will be visible).")
 					ans, _ := p.Input("Press Enter to re-check after making private, or type 'public' to continue", "")
 					if !strings.EqualFold(ans, "public") {
 						_ = candStore.Close()
@@ -571,16 +770,34 @@ func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 				}
 			} else if verr := candStore.VerifyAccess(ctx); verr != nil {
 				_ = candStore.Close()
-				fmt.Fprintf(out, "Access check failed: %v\nTry again.\n", verr)
-				continue
+				headline, hint := ClassifyAccessError(verr)
+				retry, abort, rerr := askRecovery(headline, hint)
+				if rerr != nil {
+					return rerr
+				}
+				if abort {
+					return ErrSetupAborted
+				}
+				if retry {
+					continue
+				}
 			}
 
 			// Smart Mode 2 <-> Mode 3 vault-existence pivot.
 			vols, lerr := candStore.ListVolumes(ctx, "meta-")
 			if lerr != nil {
 				_ = candStore.Close()
-				fmt.Fprintf(out, "Could not list volumes: %v\n", lerr)
-				continue
+				headline, hint := ClassifyAccessError(lerr)
+				retry, abort, rerr := askRecovery(headline, hint)
+				if rerr != nil {
+					return rerr
+				}
+				if abort {
+					return ErrSetupAborted
+				}
+				if retry {
+					continue
+				}
 			}
 			hasVault := false
 			for _, v := range vols {
@@ -597,6 +814,7 @@ func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 				}
 				if !pivot {
 					_ = candStore.Close()
+					needRepo = true
 					continue
 				}
 				isNewVault = false
@@ -608,19 +826,22 @@ func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 				}
 				if !pivot {
 					_ = candStore.Close()
+					needRepo = true
 					continue
 				}
 				isNewVault = true
 			}
 
-			token = tok
+			token = curTok
 			tempCfg = candCfg
 			store = candStore
+			p.success("Connected to " + repo)
 			break
 		}
 	}
 
 	// Step 3: Passphrase (in-memory verify for existing vault BEFORE writing any file!).
+	p.step("Step 3 of 4 — Encryption passphrase")
 	var pw []byte
 	defer zeroBytes(pw)
 	for {
@@ -629,19 +850,19 @@ func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 			return err
 		}
 		if isNewVault {
-			fmt.Fprintln(out, "Save this passphrase in a password manager — there is no recovery if lost.")
+			p.note("Save this passphrase in a password manager — there is no recovery if lost.")
 			break
 		}
-		fmt.Fprintln(out, "Verifying passphrase against vault...")
+		p.note("Verifying passphrase against vault...")
 		if verr := deps.VaultVerifier(ctx, store, pw); verr != nil {
 			zeroBytes(pw)
 			if errors.Is(verr, crypto.ErrAuthFailed) {
-				fmt.Fprintln(out, "Wrong passphrase for this vault — try again.")
+				p.errorCard("Wrong passphrase for this vault", "Please try again.")
 				continue
 			}
 			return verr
 		}
-		fmt.Fprintln(out, "Passphrase verified.")
+		p.success("Passphrase verified.")
 		break
 	}
 
@@ -651,29 +872,31 @@ func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 	}
 
 	// Step 4: Redacted summary & confirm before writing anything.
+	p.step("Step 4 of 4 — Review & save")
 	keyFilePath := filepath.Join(filepath.Dir(deps.ConfigPath), "vault.key")
 	for {
-		fmt.Fprintln(out, "\nSummary:")
-		fmt.Fprintf(out, "  Config file:  %s (mode 0600)\n", deps.ConfigPath)
+		var rows [][2]string
+		rows = append(rows, [2]string{"Config file", deps.ConfigPath + " (mode 0600)"})
 		if isLocal {
-			fmt.Fprintf(out, "  Backend:      Local sandbox (%s)\n", localDir)
+			rows = append(rows, [2]string{"Backend", "Local sandbox (" + localDir + ")"})
 		} else {
 			vis := "private"
 			if !isPrivate {
 				vis = "PUBLIC"
 			}
-			fmt.Fprintf(out, "  Backend:      GitHub Releases (%s, %s)\n", repo, vis)
-			fmt.Fprintf(out, "  Token:        %s (verified)\n", maskToken(token))
+			rows = append(rows, [2]string{"Backend", fmt.Sprintf("GitHub Releases (%s, %s)", repo, vis)})
+			rows = append(rows, [2]string{"Token", maskToken(token) + " (verified)"})
 		}
 		switch keyMode {
 		case keyStorePrompt:
-			fmt.Fprintln(out, "  Passphrase:   prompt every time (not saved)")
+			rows = append(rows, [2]string{"Passphrase", "prompt every time (not saved)"})
 		case keyStoreFile:
-			fmt.Fprintf(out, "  Passphrase:   key file (%s, mode 0600)\n", keyFilePath)
+			rows = append(rows, [2]string{"Passphrase", fmt.Sprintf("key file (%s, mode 0600)", keyFilePath)})
 		case keyStoreEnv:
-			fmt.Fprintln(out, "  Passphrase:   stored in config file (mode 0600)")
+			rows = append(rows, [2]string{"Passphrase", "stored in config file (mode 0600)"})
 		}
-		fmt.Fprintln(out, "  Device ID:    auto-generated per device (not saved in config)")
+		rows = append(rows, [2]string{"Device ID", "auto-generated per device (not saved in config)"})
+		p.summaryCard("Summary", rows)
 
 		action, cerr := p.Choose("Save this configuration?", []Choice{
 			{Key: "y", Label: "Save & finish"},
@@ -683,7 +906,7 @@ func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 			return cerr
 		}
 		if action == "d" {
-			fmt.Fprintln(out, "Discarded. Nothing was written.")
+			p.note("Discarded. Nothing was written.")
 			return nil
 		}
 		break
@@ -724,14 +947,14 @@ func runFirstTimeWizard(ctx context.Context, deps SetupDeps) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "\nInitialized vault %s\n", vid)
+		p.success("Initialized vault " + vid)
 	} else {
 		if err := deps.SyncRunner(ctx, tempCfg, store, pw); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "\nConnected and synced existing vault.")
+		p.success("Connected and synced existing vault.")
 	}
-	fmt.Fprintf(out, "Config saved to %s\n\nTry next:\n  ghdrive push ./photos photos\n  ghdrive ls\n", deps.ConfigPath)
+	fmt.Fprintf(p.Out, "Config saved to %s\n\nTry next:\n  ghdrive push ./photos photos\n  ghdrive ls\n", deps.ConfigPath)
 	return nil
 }
 
@@ -757,27 +980,35 @@ func chooseKeyStorage(p *Prompter, cfgDir string) (keyStorageMode, error) {
 
 func readValidatedPassphrase(p *Prompter, confirm bool) ([]byte, error) {
 	for {
-		pw, err := p.readHidden("Vault passphrase (hidden): ")
+		pw, err := p.readHiddenWithDesc(
+			"Vault passphrase (hidden)",
+			"Used to encrypt and decrypt your files locally. Characters are masked.",
+			"Enter passphrase",
+		)
 		if err != nil {
 			return nil, err
 		}
 		if len(pw) == 0 {
-			fmt.Fprintln(p.Out, "Passphrase cannot be empty. Try again.")
+			p.warning("Passphrase cannot be empty. Try again.")
 			continue
 		}
 		if !utf8.Valid(pw) {
 			zeroBytes(pw)
-			fmt.Fprintln(p.Out, "Passphrase contains invalid UTF-8. Try again.")
+			p.warning("Passphrase contains invalid UTF-8. Try again.")
 			continue
 		}
 		if len(pw) != len(bytes.TrimSpace(pw)) {
-			fmt.Fprintln(p.Out, "warning: Passphrase contains leading or trailing whitespace.")
+			p.warning("Passphrase contains leading or trailing whitespace.")
 		}
 		if confirm && len(pw) < 12 {
-			fmt.Fprintln(p.Out, "tip: Passphrases of 12+ characters are recommended.")
+			p.note("tip: Passphrases of 12+ characters are recommended.")
 		}
 		if confirm {
-			pw2, err := p.readHidden("Confirm passphrase (hidden): ")
+			pw2, err := p.readHiddenWithDesc(
+				"Confirm passphrase (hidden)",
+				"Re-enter the same passphrase to confirm.",
+				"Confirm passphrase",
+			)
 			if err != nil {
 				zeroBytes(pw)
 				return nil, err
@@ -786,7 +1017,7 @@ func readValidatedPassphrase(p *Prompter, confirm bool) ([]byte, error) {
 			zeroBytes(pw2)
 			if !same {
 				zeroBytes(pw)
-				fmt.Fprintln(p.Out, "Passphrases do not match. Try again.")
+				p.warning("Passphrases do not match. Try again.")
 				continue
 			}
 		}

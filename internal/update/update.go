@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/meraxes89/GHDrive/internal/netx"
 )
 
 const (
@@ -313,8 +315,11 @@ func runSelfTest(ctx context.Context, stagedBin, wantTag string) error {
 }
 
 func newSafeClient(allowCustom bool, apiBase string) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	netx.ConfigureTransport(tr)
 	return &http.Client{
-		Timeout: 2 * time.Minute,
+		Transport: tr,
+		Timeout:   2 * time.Minute,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return fmt.Errorf("%w: too many redirects", ErrRedirectBlocked)

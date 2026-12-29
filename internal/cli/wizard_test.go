@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -222,5 +223,119 @@ func TestCLI_SetupNonTTYAndReadOnlyFlags(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "ghp_****") {
 		t.Fatalf("expected masked prefix in --show output: %s", stdout.String())
+	}
+}
+
+func TestClassifyAccessError(t *testing.T) {
+	cases := []struct {
+		name         string
+		err          error
+		wantHeadline string
+		wantHintSub  string
+	}{
+		{
+			name:         "termux dns [::1]:53",
+			err:          errors.New(`Get "https://api.github.com/repos/a/b": dial tcp: lookup api.github.com on [::1]:53: connection refused`),
+			wantHeadline: "DNS lookup failed ([::1]:53 connection refused)",
+			wantHintSub:  "resolv.conf",
+		},
+		{
+			name:         "tls cert",
+			err:          errors.New("x509: certificate signed by unknown authority"),
+			wantHeadline: "TLS certificate verification failed",
+			wantHintSub:  "SSL_CERT_FILE",
+		},
+		{
+			name:         "unauthorized",
+			err:          storage.ErrUnauthorized,
+			wantHeadline: "GitHub rejected this token (401 Unauthorized)",
+			wantHintSub:  "expired",
+		},
+		{
+			name:         "forbidden",
+			err:          &storage.StatusError{StatusCode: 403, Err: storage.ErrUnauthorized},
+			wantHeadline: "Token lacks permission (403 Forbidden)",
+			wantHintSub:  "Contents = Read and write",
+		},
+		{
+			name:         "not found",
+			err:          storage.ErrNotFound,
+			wantHeadline: "Repository not found (404)",
+			wantHintSub:  "owner/name",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			head, hint := ClassifyAccessError(tc.err)
+			if head != tc.wantHeadline {
+				t.Fatalf("headline = %q, want %q", head, tc.wantHeadline)
+			}
+			if !strings.Contains(hint, tc.wantHintSub) {
+				t.Fatalf("hint = %q, want substring %q", hint, tc.wantHintSub)
+			}
+		})
+	}
+}
+
+func TestValidateRepoSlug(t *testing.T) {
+	for _, bad := range []string{"", "sireendrive1", "/repo", "owner/", "a/b/c", "alice/my repo"} {
+		if err := validateRepoSlug(bad); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
+	}
+	for _, good := range []string{"alice/my-backup", "meraxes89/GHDrive"} {
+		if err := validateRepoSlug(good); err != nil {
+			t.Errorf("unexpected error for %q: %v", good, err)
+		}
+	}
+}
+
+func TestSetupWizard_InvalidRepoDoesNotBecomeDefault(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.env")
+	storeDir := filepath.Join(dir, "store")
+	if _, err := storage.NewLocalFSStore(storeDir, storage.LocalFSOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	secrets := [][]byte{
+		[]byte("ghp_tok"),
+		[]byte("correct-horse-battery"),
+		[]byte("correct-horse-battery"),
+	}
+	secIdx := 0
+	in := strings.Join([]string{
+		"2",            // New vault
+		"sireendrive1", // invalid (no slash)
+		"alice/vault",  // valid
+		"1",            // prompt every time
+		"y",            // save
+	}, "\n") + "\n"
+	var out bytes.Buffer
+
+	err := RunSetupWizard(context.Background(), SetupDeps{
+		Prompter: &Prompter{
+			In:      strings.NewReader(in),
+			Out:     &out,
+			IsTTYIn: true,
+			ReadSecret: func(string) ([]byte, error) {
+				b := append([]byte(nil), secrets[secIdx]...)
+				secIdx++
+				return b, nil
+			},
+		},
+		ConfigPath: cfgPath,
+		StateDir:   filepath.Join(dir, "state"),
+		StoreFactory: func(config.Config) (storage.BlobStore, error) {
+			return storage.NewLocalFSStore(storeDir, storage.LocalFSOptions{})
+		},
+		VaultIniter: func(context.Context, config.Config, storage.BlobStore, []byte) (string, error) {
+			return "v-test", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("wizard failed: %v\nout:\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "[sireendrive1]") {
+		t.Fatalf("invalid repo must never become default on retry, got:\n%s", out.String())
 	}
 }

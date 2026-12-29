@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/meraxes89/GHDrive/internal/config"
+	"github.com/meraxes89/GHDrive/internal/netx"
 )
 
 const (
@@ -102,12 +102,9 @@ func NewGitHubReleaseStore(cfg config.Config, opts GitHubOptions) (*GitHubReleas
 	}
 	logger = logger.With("component", "storage")
 	newTransport := func() *http.Transport {
-		return &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			DialContext: (&net.Dialer{
-				Timeout:   15 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
+		tr := &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           netx.NewDialer(15*time.Second, 30*time.Second).DialContext,
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          maxConn * 2,
 			MaxIdleConnsPerHost:   maxConn,
@@ -116,6 +113,8 @@ func NewGitHubReleaseStore(cfg config.Config, opts GitHubOptions) (*GitHubReleas
 			ExpectContinueTimeout: 5 * time.Second,
 			ResponseHeaderTimeout: 30 * time.Second,
 		}
+		netx.ConfigureTransport(tr)
+		return tr
 	}
 
 	// Control plane never follows redirects automatically (prevents token leakage
