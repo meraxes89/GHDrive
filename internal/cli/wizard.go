@@ -352,7 +352,8 @@ func (d *SetupDeps) fillDefaults() {
 				return err
 			}
 			defer kr.Close()
-			idx, err := manifest.OpenIndex(cfg.RepoStateDir())
+			stateDir := cfg.RepoStateDir()
+			idx, err := manifest.OpenIndex(stateDir)
 			if err != nil {
 				return err
 			}
@@ -362,6 +363,7 @@ func (d *SetupDeps) fillDefaults() {
 				Store:          store,
 				Keyring:        kr,
 				Index:          idx,
+				StateDir:       stateDir,
 				DeviceID:       cfg.DeviceID,
 				VolumeMaxAsset: cfg.VolumeMaxAssets,
 			}
