@@ -542,6 +542,22 @@ func (r *Renderer) renderFinalLocked(now time.Time) {
 		FormatBytes(snap.BytesWire),
 		FormatDuration(elapsed),
 	)
+	if snap.FilesTotal > 0 {
+		msg = fmt.Sprintf("%s %s • %d/%d files • wire %s • %s",
+			badge,
+			FormatBytes(snap.BytesDone),
+			snap.FilesDone,
+			snap.FilesTotal,
+			FormatBytes(snap.BytesWire),
+			FormatDuration(elapsed),
+		)
+	}
+	if snap.ChecksTotal > 0 {
+		msg += fmt.Sprintf(" • checks %d/%d", snap.ChecksDone, snap.ChecksTotal)
+	}
+	if snap.FilesSkipped > 0 {
+		msg += fmt.Sprintf(" • skipped %d", snap.FilesSkipped)
+	}
 	if snap.BytesDeduped > 0 {
 		msg += " • dedup " + FormatBytes(snap.BytesDeduped)
 	}
@@ -592,64 +608,117 @@ func (r *Renderer) buildLines(now time.Time, maxW, termRows int) []string {
 		return r.buildCompactLines(badgePlain, badgeColor, snap, pct, pctKnown, rate, eta, etaKnown, maxW, termRows)
 	}
 
-	// Standard TTY (>=80 cols).
-	lines := make([]string, 0, 6)
+	// Standard rclone-parity TTY (>=80 cols).
+	lines := make([]string, 0, 10)
+	isCheckPhase := snap.Phase == "check" || snap.Phase == "scan" || snap.Phase == "sync"
 
-	// Line 1: badge + bar + pct + bytes + speed + ETA
-	rightParts := make([]string, 0, 4)
-	if pctKnown {
-		rightParts = append(rightParts, fmt.Sprintf("%3d%%", pct))
+	// Line 1: Transferred (or phase badge) + bytes / total, pct%, rate, ETA
+	label1 := "Transferred:"
+	if r.stopping {
+		label1 = "[stopping]"
+	} else if r.opts.Pause != nil && r.opts.Pause.IsPaused() {
+		label1 = "[paused]"
+	} else if isCheckPhase {
+		label1 = "Checking:"
+	} else if snap.Phase == "done" {
+		label1 = "[done]"
 	}
+	labelCol := fmt.Sprintf("%-14s", label1)
+
+	parts1 := make([]string, 0, 4)
 	if snap.BytesTotal > 0 {
-		rightParts = append(rightParts, fmt.Sprintf("%s / %s", FormatBytes(snap.BytesDone), FormatBytes(snap.BytesTotal)))
+		parts1 = append(parts1, fmt.Sprintf("%s / %s", FormatBytes(snap.BytesDone), FormatBytes(snap.BytesTotal)))
 	} else {
-		rightParts = append(rightParts, FormatBytes(snap.BytesDone))
+		parts1 = append(parts1, FormatBytes(snap.BytesDone))
+	}
+	if pctKnown {
+		parts1 = append(parts1, fmt.Sprintf("%d%%", pct))
 	}
 	if rate > 0 {
-		rightParts = append(rightParts, FormatBytes(int64(rate))+"/s")
+		parts1 = append(parts1, FormatBytes(int64(rate))+"/s")
 	}
 	if etaKnown {
-		rightParts = append(rightParts, "ETA "+FormatDuration(eta))
+		parts1 = append(parts1, "ETA "+FormatDuration(eta))
 	}
-	rightPlain := strings.Join(rightParts, "  ")
-	badgeCol := fmt.Sprintf("%-10s", badgePlain)
-	barW := maxW - StringWidth(badgeCol) - StringWidth(rightPlain) - 4
-	if barW < 10 {
-		barW = 10
-	}
-	if barW > 30 {
-		barW = 30
-	}
-	bar := renderBar(barW, pct, pctKnown, r.opts.UTF8, r.color, badgeColor)
-	line1Plain := badgeCol + " " + rightPlain
-	if StringWidth(line1Plain)+barW+2 <= maxW {
-		lines = append(lines, style(r.color, badgeColor, badgeCol)+" "+bar+"  "+rightPlain)
+	line1Plain := TruncateTail(logx.SanitizeDisplay(labelCol+strings.Join(parts1, ", ")), maxW)
+	if r.color && strings.HasPrefix(line1Plain, labelCol) {
+		lines = append(lines, style(true, badgeColor, labelCol)+line1Plain[len(labelCol):])
 	} else {
-		lines = append(lines, TruncateTail(logx.SanitizeDisplay(badgeCol+" "+rightPlain), maxW))
+		lines = append(lines, line1Plain)
 	}
 
-	// Line 2: Files, wire, dedup, errors, elapsed
-	meta := []string{}
-	if snap.FilesTotal > 0 {
-		meta = append(meta, fmt.Sprintf("Files: %d / %d", snap.FilesDone, snap.FilesTotal))
-	} else {
-		meta = append(meta, fmt.Sprintf("Files: %d", snap.FilesDone))
+	// Line 2: Progress bar aligned under values (only when pct known or actively transferring)
+	barW := maxW - len(labelCol) - 2
+	if barW > 36 {
+		barW = 36
 	}
-	meta = append(meta, "wire "+FormatBytes(snap.BytesWire))
+	if barW >= 10 {
+		bar := renderBar(barW, pct, pctKnown, r.opts.UTF8, r.color, badgeColor)
+		lines = append(lines, strings.Repeat(" ", len(labelCol))+bar)
+	}
+
+	// Line 3: Checks (rclone-style separate check counter)
+	if snap.ChecksTotal > 0 || snap.ChecksDone > 0 {
+		chkParts := make([]string, 0, 3)
+		if snap.ChecksTotal > 0 {
+			chkPct := 0
+			if snap.ChecksDone >= snap.ChecksTotal {
+				chkPct = 100
+			} else if snap.ChecksTotal > 0 {
+				chkPct = (snap.ChecksDone * 100) / snap.ChecksTotal
+			}
+			chkParts = append(chkParts, fmt.Sprintf("%d / %d, %d%%", snap.ChecksDone, snap.ChecksTotal, chkPct))
+		} else {
+			chkParts = append(chkParts, fmt.Sprintf("%d", snap.ChecksDone))
+		}
+		if snap.FilesSkipped > 0 {
+			chkParts = append(chkParts, fmt.Sprintf("Skipped %d", snap.FilesSkipped))
+		}
+		chkLine := TruncateTail(logx.SanitizeDisplay(fmt.Sprintf("%-14s%s", "Checks:", strings.Join(chkParts, ", "))), maxW)
+		lines = append(lines, style(r.color, ansiDim, chkLine))
+	}
+
+	// Line 4: Files transferred, wire, dedup, errors
+	meta := make([]string, 0, 4)
+	if !isCheckPhase {
+		if snap.FilesTotal > 0 {
+			fpct := 0
+			if snap.FilesDone >= snap.FilesTotal {
+				fpct = 100
+			} else {
+				fpct = (snap.FilesDone * 100) / snap.FilesTotal
+			}
+			meta = append(meta, fmt.Sprintf("%d / %d, %d%%", snap.FilesDone, snap.FilesTotal, fpct))
+		} else {
+			meta = append(meta, fmt.Sprintf("%d", snap.FilesDone))
+		}
+	}
+	if snap.BytesWire > 0 || !isCheckPhase {
+		meta = append(meta, "wire "+FormatBytes(snap.BytesWire))
+	}
 	if snap.BytesDeduped > 0 {
 		meta = append(meta, "dedup "+FormatBytes(snap.BytesDeduped))
 	}
 	if snap.ErrorsCount > 0 {
 		meta = append(meta, fmt.Sprintf("errors %d", snap.ErrorsCount))
 	}
-	meta = append(meta, "elapsed "+FormatDuration(elapsed))
-	line2Plain := TruncateTail(logx.SanitizeDisplay(strings.Join(meta, "  •  ")), maxW)
-	lines = append(lines, style(r.color, ansiDim, line2Plain))
+	if len(meta) > 0 {
+		fLabel := "Files:"
+		if isCheckPhase {
+			fLabel = "Status:"
+		}
+		lineF := TruncateTail(logx.SanitizeDisplay(fmt.Sprintf("%-14s%s", fLabel, strings.Join(meta, "  •  "))), maxW)
+		lines = append(lines, style(r.color, ansiDim, lineF))
+	}
 
-	// Active transfer rows (capped by MaxActiveRows and termRows-6).
+	// Line 5: Elapsed time
+	elapsedLine := TruncateTail(logx.SanitizeDisplay(fmt.Sprintf("%-14s%s", "Elapsed time:", FormatDuration(elapsed))), maxW)
+	lines = append(lines, style(r.color, ansiDim, elapsedLine))
+
+	// Active transfer rows (rclone-style "Transferring:" list with per-item %, rate, ETA).
 	activeCap := r.opts.MaxActiveRows
 	if termRows > 0 {
-		room := termRows - 6
+		room := termRows - len(lines) - 3
 		if room < 0 {
 			room = 0
 		}
@@ -659,6 +728,7 @@ func (r *Renderer) buildLines(now time.Time, maxW, termRows int) []string {
 	}
 	items := r.tracker.SortedActiveItems()
 	if activeCap > 0 && len(items) > 0 {
+		lines = append(lines, style(r.color, ansiDim, "Transferring:"))
 		show := len(items)
 		overflow := 0
 		if show > activeCap {
@@ -667,21 +737,33 @@ func (r *Renderer) buildLines(now time.Time, maxW, termRows int) []string {
 		}
 		for i := 0; i < show; i++ {
 			it := items[i]
-			prefix := "         "
-			if i == 0 {
-				prefix = "Active:  "
-			}
-			sizeStr := FormatBytes(it.BytesDone)
+			prefix := " * "
+			statsParts := make([]string, 0, 3)
 			if it.BytesTotal > 0 {
-				sizeStr = fmt.Sprintf("%s / %s", FormatBytes(it.BytesDone), FormatBytes(it.BytesTotal))
+				ipct := int((float64(it.BytesDone) / float64(it.BytesTotal)) * 100.0)
+				if ipct < 0 {
+					ipct = 0
+				}
+				if ipct >= 100 {
+					ipct = 99
+				}
+				statsParts = append(statsParts, fmt.Sprintf("%2d%% / %s", ipct, FormatBytes(it.BytesTotal)))
+			} else {
+				statsParts = append(statsParts, FormatBytes(it.BytesDone))
 			}
-			suffix := " (" + sizeStr + ")"
+			if it.RateBPS > 0 {
+				statsParts = append(statsParts, FormatBytes(int64(it.RateBPS))+"/s")
+			}
+			if it.ETAKnown {
+				statsParts = append(statsParts, FormatDuration(it.ETA))
+			}
+			suffix := ": " + strings.Join(statsParts, ", ")
 			if i == show-1 && overflow > 0 {
-				suffix += fmt.Sprintf("  (+%d more)", overflow)
+				suffix += fmt.Sprintf(" (+%d more)", overflow)
 			}
 			labelMax := maxW - StringWidth(prefix) - StringWidth(suffix)
-			if labelMax < 6 {
-				labelMax = 6
+			if labelMax < 8 {
+				labelMax = 8
 			}
 			label := TruncateMiddle(logx.SanitizeDisplay(it.Label), labelMax)
 			rowPlain := TruncateTail(prefix+label+suffix, maxW)
@@ -701,9 +783,10 @@ func (r *Renderer) buildLines(now time.Time, maxW, termRows int) []string {
 }
 
 func (r *Renderer) buildCompactLines(badgePlain, badgeColor string, snap Snapshot, pct int, pctKnown bool, rate float64, eta time.Duration, etaKnown bool, maxW, termRows int) []string {
-	lines := make([]string, 0, 4)
+	lines := make([]string, 0, 5)
+	elapsed := r.tracker.Elapsed(r.opts.Now())
 
-	parts := []string{}
+	parts := make([]string, 0, 4)
 	if pctKnown {
 		parts = append(parts, fmt.Sprintf("%d%%", pct))
 	}
@@ -719,15 +802,32 @@ func (r *Renderer) buildCompactLines(badgePlain, badgeColor string, snap Snapsho
 		parts = append(parts, FormatDuration(eta))
 	}
 	right := strings.Join(parts, " ")
-	barW := maxW - StringWidth(badgePlain) - StringWidth(right) - 3
-	if barW >= 6 {
-		if barW > 14 {
-			barW = 14
-		}
-		bar := renderBar(barW, pct, pctKnown, r.opts.UTF8, r.color, badgeColor)
-		lines = append(lines, style(r.color, badgeColor, badgePlain)+" "+bar+" "+right)
+	line1Plain := TruncateTail(logx.SanitizeDisplay(badgePlain+" "+right), maxW)
+	if r.color && strings.HasPrefix(line1Plain, badgePlain) {
+		lines = append(lines, style(true, badgeColor, badgePlain)+line1Plain[len(badgePlain):])
 	} else {
-		lines = append(lines, TruncateTail(badgePlain+" "+right, maxW))
+		lines = append(lines, line1Plain)
+	}
+
+	barW := maxW
+	if barW > 28 {
+		barW = 28
+	}
+	if barW >= 8 {
+		lines = append(lines, renderBar(barW, pct, pctKnown, r.opts.UTF8, r.color, badgeColor))
+	}
+
+	// Checks / skipped line on portrait Termux.
+	if snap.ChecksTotal > 0 || snap.FilesSkipped > 0 {
+		cParts := make([]string, 0, 3)
+		if snap.ChecksTotal > 0 {
+			cParts = append(cParts, fmt.Sprintf("Chk %d/%d", snap.ChecksDone, snap.ChecksTotal))
+		}
+		if snap.FilesSkipped > 0 {
+			cParts = append(cParts, fmt.Sprintf("skip %d", snap.FilesSkipped))
+		}
+		cParts = append(cParts, FormatDuration(elapsed))
+		lines = append(lines, style(r.color, ansiDim, TruncateTail(strings.Join(cParts, " • "), maxW)))
 	}
 
 	// Compact files line.
@@ -735,7 +835,7 @@ func (r *Renderer) buildCompactLines(badgePlain, badgeColor string, snap Snapsho
 	if snap.FilesTotal > 0 {
 		fLine = fmt.Sprintf("Files %d/%d", snap.FilesDone, snap.FilesTotal)
 	}
-	fLine += " • wire " + FormatBytesCompact(snap.BytesWire)
+	fLine += " • w " + FormatBytesCompact(snap.BytesWire)
 	if snap.BytesDeduped > 0 {
 		fLine += " • dedup " + FormatBytesCompact(snap.BytesDeduped)
 	}
@@ -746,17 +846,32 @@ func (r *Renderer) buildCompactLines(badgePlain, badgeColor string, snap Snapsho
 		items := r.tracker.SortedActiveItems()
 		if len(items) > 0 {
 			it := items[0]
-			sizeStr := FormatBytesCompact(it.BytesDone)
+			sParts := make([]string, 0, 3)
 			if it.BytesTotal > 0 {
-				sizeStr += "/" + FormatBytesCompact(it.BytesTotal)
+				ipct := int((float64(it.BytesDone) / float64(it.BytesTotal)) * 100.0)
+				if ipct < 0 {
+					ipct = 0
+				}
+				if ipct >= 100 {
+					ipct = 99
+				}
+				sParts = append(sParts, fmt.Sprintf("%d%%", ipct))
+			} else {
+				sParts = append(sParts, FormatBytesCompact(it.BytesDone))
 			}
-			suffix := " (" + sizeStr + ")"
-			labelMax := maxW - 4 - StringWidth(suffix)
+			if it.RateBPS > 0 {
+				sParts = append(sParts, FormatBytesCompact(int64(it.RateBPS))+"/s")
+			}
+			if it.ETAKnown {
+				sParts = append(sParts, FormatDuration(it.ETA))
+			}
+			suffix := ": " + strings.Join(sParts, " ")
+			labelMax := maxW - 3 - StringWidth(suffix)
 			if labelMax < 6 {
 				labelMax = 6
 			}
 			label := TruncateMiddle(logx.SanitizeDisplay(it.Label), labelMax)
-			lines = append(lines, TruncateTail("  * "+label+suffix, maxW))
+			lines = append(lines, TruncateTail(" * "+label+suffix, maxW))
 		}
 	}
 	return lines
@@ -869,6 +984,27 @@ func (r *Renderer) logPlainSummary(snap Snapshot, now time.Time) {
 		"bytes", snap.BytesDone,
 		"wire", snap.BytesWire,
 		"elapsed", elapsed.String(),
+	}
+	if snap.BytesTotal > 0 {
+		attrs = append(attrs, "bytes_total", snap.BytesTotal)
+	}
+	if pct, ok := r.tracker.Percent(); ok {
+		attrs = append(attrs, "pct", pct)
+	}
+	if rate := r.tracker.SpeedBPS(); rate > 0 {
+		attrs = append(attrs, "rate_bps", int64(rate))
+	}
+	if eta, ok := r.tracker.ETA(); ok {
+		attrs = append(attrs, "eta", eta.Round(time.Second).String())
+	}
+	if snap.FilesTotal > 0 {
+		attrs = append(attrs, "files_total", snap.FilesTotal)
+	}
+	if snap.ChecksTotal > 0 {
+		attrs = append(attrs, "checks", fmt.Sprintf("%d/%d", snap.ChecksDone, snap.ChecksTotal))
+	}
+	if snap.FilesSkipped > 0 {
+		attrs = append(attrs, "skipped", snap.FilesSkipped)
 	}
 	if snap.BytesDeduped > 0 {
 		attrs = append(attrs, "dedup", snap.BytesDeduped)

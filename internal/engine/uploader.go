@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/meraxes89/GHDrive/internal/crypto"
 	"github.com/meraxes89/GHDrive/internal/manifest"
@@ -87,11 +88,48 @@ func (e *Engine) lookupLiveBlob(ctx context.Context, blobID [32]byte, verifyHead
 	return rec, true, nil
 }
 
+// progressReadSeeker wraps an io.ReadSeeker and emits throttled byte-offset
+// updates as bytes are streamed to the remote store.
+type progressReadSeeker struct {
+	rs       io.ReadSeeker
+	total    int64
+	sent     int64
+	lastEmit time.Time
+	onTick   func(sent, total int64)
+}
+
+func (p *progressReadSeeker) Read(b []byte) (int, error) {
+	n, err := p.rs.Read(b)
+	if n > 0 {
+		p.sent += int64(n)
+		if p.onTick != nil {
+			now := time.Now()
+			if err == io.EOF || p.sent >= p.total || now.Sub(p.lastEmit) >= 150*time.Millisecond {
+				p.lastEmit = now
+				p.onTick(p.sent, p.total)
+			}
+		}
+	}
+	return n, err
+}
+
+func (p *progressReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	pos, err := p.rs.Seek(offset, whence)
+	if err == nil {
+		p.sent = pos
+	}
+	return pos, err
+}
+
 // putEncryptedBlob uploads encBuf to S6 Allocator + S3 BlobStore with strict
 // Slot.Release and AlreadyExists size verification.
-func (e *Engine) putEncryptedBlob(ctx context.Context, blobID [32]byte, encBuf *TempBuffer, stats *uploadStats) (uploadOutcome, error) {
+func (e *Engine) putEncryptedBlob(ctx context.Context, blobID [32]byte, encBuf *TempBuffer, stats *uploadStats, onTick ...func(sent, total int64)) (uploadOutcome, error) {
 	assetName := volume.FormatDataAssetName(blobID)
 	encSize := encBuf.Size()
+	var tick func(sent, total int64)
+	if len(onTick) > 0 {
+		tick = onTick[0]
+	}
 
 	const maxVolRetries = 4
 	for attempt := 0; attempt <= maxVolRetries; attempt++ {
@@ -104,8 +142,12 @@ func (e *Engine) putEncryptedBlob(ctx context.Context, blobID [32]byte, encBuf *
 			slot.Release(volume.OutcomeFailed)
 			return uploadOutcome{}, rerr
 		}
+		var body io.ReadSeeker = rs
+		if tick != nil {
+			body = &progressReadSeeker{rs: rs, total: encSize, onTick: tick}
+		}
 
-		_, perr := e.deps.Store.Put(ctx, slot.VolumeTag, assetName, rs, storage.PutOptions{
+		_, perr := e.deps.Store.Put(ctx, slot.VolumeTag, assetName, body, storage.PutOptions{
 			Size:        encSize,
 			ContentType: "application/octet-stream",
 		})
@@ -261,9 +303,67 @@ func (e *Engine) uploadPackGroup(
 			if eerr != nil {
 				return eerr
 			}
-			out, perr := e.putEncryptedBlob(ctx, pr.BlobID, encBuf, stats)
+			packItemID := fmt.Sprintf("pack:%x", pr.BlobID[:8])
+			packLabel := fmt.Sprintf("pack (%d files)", len(pending))
+			if len(pending) == 1 {
+				packLabel = pending[0].sf.LogicalPath
+			} else if len(pending) > 1 {
+				packLabel = fmt.Sprintf("%s (+%d in pack)", pending[0].sf.LogicalPath, len(pending)-1)
+			}
+			baseLogical := stats.bytesLogical.Load()
+			baseWire := stats.bytesWire.Load()
+			packPlain := pr.TotalLen
+			emit(ProgressEvent{
+				Time:           e.now(),
+				Phase:          "pack",
+				LogicalPath:    packLabel,
+				BlobID:         fmt.Sprintf("%x", pr.BlobID[:8]),
+				BytesDone:      baseLogical,
+				BytesWire:      baseWire,
+				BytesDeduped:   stats.bytesSavedDedup.Load(),
+				FilesDone:      int(stats.filesDone.Load()),
+				ItemID:         packItemID,
+				ItemState:      "active",
+				ItemBytesDone:  0,
+				ItemBytesTotal: packPlain,
+			})
+			out, perr := e.putEncryptedBlob(ctx, pr.BlobID, encBuf, stats, func(sent, total int64) {
+				var scaled int64
+				if total > 0 {
+					scaled = int64(float64(packPlain) * (float64(sent) / float64(total)))
+				}
+				if scaled > packPlain {
+					scaled = packPlain
+				}
+				emit(ProgressEvent{
+					Time:           e.now(),
+					Phase:          "pack",
+					LogicalPath:    packLabel,
+					BlobID:         fmt.Sprintf("%x", pr.BlobID[:8]),
+					BytesDone:      baseLogical + scaled,
+					BytesWire:      baseWire + sent,
+					BytesDeduped:   stats.bytesSavedDedup.Load(),
+					FilesDone:      int(stats.filesDone.Load()),
+					ItemID:         packItemID,
+					ItemState:      "active",
+					ItemBytesDone:  scaled,
+					ItemBytesTotal: packPlain,
+				})
+			})
 			_ = encBuf.Close()
 			if perr != nil {
+				emit(ProgressEvent{
+					Time:        e.now(),
+					Phase:       "pack",
+					LogicalPath: packLabel,
+					BlobID:      fmt.Sprintf("%x", pr.BlobID[:8]),
+					BytesDone:   baseLogical,
+					BytesWire:   baseWire,
+					FilesDone:   int(stats.filesDone.Load()),
+					ItemID:      packItemID,
+					ItemState:   "error",
+					Err:         perr.Error(),
+				})
 				return perr
 			}
 			relTag = out.releaseTag
@@ -317,13 +417,17 @@ func (e *Engine) uploadPackGroup(
 		pending = nil
 		pendingMetaEst = 0
 		emit(ProgressEvent{
-			Time:         e.now(),
-			Phase:        "pack",
-			BlobID:       fmt.Sprintf("%x", pr.BlobID[:8]),
-			BytesDone:    stats.bytesLogical.Load(),
-			BytesWire:    stats.bytesWire.Load(),
-			BytesDeduped: stats.bytesSavedDedup.Load(),
-			FilesDone:    int(stats.filesDone.Load()),
+			Time:           e.now(),
+			Phase:          "pack",
+			BlobID:         fmt.Sprintf("%x", pr.BlobID[:8]),
+			BytesDone:      stats.bytesLogical.Load(),
+			BytesWire:      stats.bytesWire.Load(),
+			BytesDeduped:   stats.bytesSavedDedup.Load(),
+			FilesDone:      int(stats.filesDone.Load()),
+			ItemID:         fmt.Sprintf("pack:%x", pr.BlobID[:8]),
+			ItemState:      "done",
+			ItemBytesDone:  pr.TotalLen,
+			ItemBytesTotal: pr.TotalLen,
 		})
 		return committer.add(ctx, unit)
 	}
@@ -459,7 +563,45 @@ func (e *Engine) uploadStandalone(
 		if eerr != nil {
 			return eerr
 		}
-		out, perr := e.putEncryptedBlob(ctx, sum, encBuf, stats)
+		baseLogical := stats.bytesLogical.Load()
+		baseWire := stats.bytesWire.Load()
+		emit(ProgressEvent{
+			Time:           e.now(),
+			Phase:          "upload",
+			LogicalPath:    updated.LogicalPath,
+			BlobID:         fmt.Sprintf("%x", sum[:8]),
+			BytesDone:      baseLogical,
+			BytesWire:      baseWire,
+			BytesDeduped:   stats.bytesSavedDedup.Load(),
+			FilesDone:      int(stats.filesDone.Load()),
+			ItemID:         updated.LogicalPath,
+			ItemState:      "active",
+			ItemBytesDone:  0,
+			ItemBytesTotal: updated.Size,
+		})
+		out, perr := e.putEncryptedBlob(ctx, sum, encBuf, stats, func(sent, total int64) {
+			var scaled int64
+			if total > 0 {
+				scaled = int64(float64(updated.Size) * (float64(sent) / float64(total)))
+			}
+			if scaled > updated.Size {
+				scaled = updated.Size
+			}
+			emit(ProgressEvent{
+				Time:           e.now(),
+				Phase:          "upload",
+				LogicalPath:    updated.LogicalPath,
+				BlobID:         fmt.Sprintf("%x", sum[:8]),
+				BytesDone:      baseLogical + scaled,
+				BytesWire:      baseWire + sent,
+				BytesDeduped:   stats.bytesSavedDedup.Load(),
+				FilesDone:      int(stats.filesDone.Load()),
+				ItemID:         updated.LogicalPath,
+				ItemState:      "active",
+				ItemBytesDone:  scaled,
+				ItemBytesTotal: updated.Size,
+			})
+		})
 		_ = encBuf.Close()
 		if perr != nil {
 			return perr
@@ -642,7 +784,31 @@ func (e *Engine) uploadChunked(
 		if eerr != nil {
 			return eerr
 		}
-		out, perr := e.putEncryptedBlob(ctx, ci.BlobID, encBuf, stats)
+		baseLogical := stats.bytesLogical.Load()
+		baseWire := stats.bytesWire.Load()
+		out, perr := e.putEncryptedBlob(ctx, ci.BlobID, encBuf, stats, func(sent, total int64) {
+			var scaled int64
+			if total > 0 {
+				scaled = int64(float64(ci.Length) * (float64(sent) / float64(total)))
+			}
+			if scaled > ci.Length {
+				scaled = ci.Length
+			}
+			emit(ProgressEvent{
+				Time:           e.now(),
+				Phase:          "upload",
+				LogicalPath:    updated.LogicalPath,
+				BlobID:         fmt.Sprintf("%x", ci.BlobID[:8]),
+				BytesDone:      baseLogical + ci.Offset + scaled,
+				BytesWire:      baseWire + sent,
+				BytesDeduped:   stats.bytesSavedDedup.Load(),
+				FilesDone:      int(stats.filesDone.Load()),
+				ItemID:         updated.LogicalPath,
+				ItemState:      "active",
+				ItemBytesDone:  ci.Offset + scaled,
+				ItemBytesTotal: updated.Size,
+			})
+		})
 		_ = encBuf.Close()
 		if perr != nil {
 			return perr

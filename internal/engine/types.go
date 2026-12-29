@@ -159,6 +159,9 @@ type ProgressEvent struct {
 	BytesDeduped   int64     `json:"bytes_deduped,omitempty"`
 	FilesDone      int       `json:"files_done"`
 	FilesTotal     int       `json:"files_total"`
+	ChecksDone     int       `json:"checks_done,omitempty"`
+	ChecksTotal    int       `json:"checks_total,omitempty"`
+	FilesSkipped   int       `json:"files_skipped,omitempty"`
 	ErrorsCount    int       `json:"errors_count,omitempty"`
 	ItemID         string    `json:"item_id,omitempty"`
 	ItemState      string    `json:"item_state,omitempty"` // "active" | "done" | "error"

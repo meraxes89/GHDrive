@@ -387,3 +387,95 @@ func TestPhaseTransitionResetsEWMA(t *testing.T) {
 		t.Fatalf("expected pull speed ~5 MiB/s after phase reset, got %.1f MiB/s", got/(1024*1024))
 	}
 }
+
+// TestPhaseTransitionResetsFilesAndKeepsChecks ensures check-phase counts never
+// leak into FilesDone/FilesTotal during pack/upload while Checks remains visible.
+func TestPhaseTransitionResetsFilesAndKeepsChecks(t *testing.T) {
+	now := time.Unix(2000, 0)
+	tr := NewStatsTracker(now)
+	tr.Update(Snapshot{
+		Phase:       "check",
+		FilesDone:   2728,
+		FilesTotal:  2728,
+		ChecksDone:  2728,
+		ChecksTotal: 2728,
+		BytesDone:   500 * 1024 * 1024,
+	}, now)
+
+	tr.Update(Snapshot{
+		Phase:        "pack",
+		FilesDone:    0,
+		FilesTotal:   2200,
+		BytesTotal:   42 * 1024 * 1024 * 1024,
+		ChecksDone:   2728,
+		ChecksTotal:  2728,
+		FilesSkipped: 528,
+	}, now.Add(time.Second))
+
+	snap := tr.Snapshot()
+	if snap.FilesDone != 0 || snap.FilesTotal != 2200 {
+		t.Fatalf("expected FilesDone=0 FilesTotal=2200 after check->pack, got %d/%d", snap.FilesDone, snap.FilesTotal)
+	}
+	if snap.ChecksDone != 2728 || snap.ChecksTotal != 2728 || snap.FilesSkipped != 528 {
+		t.Fatalf("expected checks/skipped preserved, got checks=%d/%d skipped=%d", snap.ChecksDone, snap.ChecksTotal, snap.FilesSkipped)
+	}
+}
+
+// TestActiveItemRateAndRcloneLayout verifies per-item EWMA speed/ETA and the
+// rclone-style standard & compact layouts.
+func TestActiveItemRateAndRcloneLayout(t *testing.T) {
+	now := time.Unix(3000, 0)
+	r := New(Options{
+		Mode:          ModeTTY,
+		Color:         false,
+		UTF8:          true,
+		MaxActiveRows: 4,
+		Now:           func() time.Time { return now.Add(5 * time.Second) },
+		TermSize:      func() (int, int, bool) { return 100, 24, true },
+	})
+	r.tracker = NewStatsTracker(now)
+	r.tracker.Update(Snapshot{
+		Phase:        "pack",
+		BytesDone:    9 * 1024 * 1024 * 1024,
+		BytesTotal:   42 * 1024 * 1024 * 1024,
+		BytesWire:    9 * 1024 * 1024 * 1024,
+		FilesDone:    150,
+		FilesTotal:   2200,
+		ChecksDone:   2728,
+		ChecksTotal:  2728,
+		FilesSkipped: 528,
+		SpeedBPS:     2 * 1024 * 1024,
+	}, now.Add(5*time.Second))
+
+	r.tracker.SetItem(ActiveItem{
+		ID:         "pack:1",
+		Label:      "Sonal_Wedding/IMG_0151.CR3",
+		BytesDone:  0,
+		BytesTotal: 64 * 1024 * 1024,
+	}, now)
+	r.tracker.SetItem(ActiveItem{
+		ID:         "pack:1",
+		Label:      "Sonal_Wedding/IMG_0151.CR3",
+		BytesDone:  16 * 1024 * 1024,
+		BytesTotal: 64 * 1024 * 1024,
+	}, now.Add(4*time.Second))
+
+	items := r.tracker.SortedActiveItems()
+	if len(items) != 1 || items[0].RateBPS <= 0 || !items[0].ETAKnown {
+		t.Fatalf("expected active item rate & ETA, got %+v", items)
+	}
+
+	std := strings.Join(r.buildLines(now.Add(5*time.Second), 99, 24), "\n")
+	for _, want := range []string{"Transferred:", "Checks:", "Skipped 528", "Files:", "Elapsed time:", "Transferring:", "IMG_0151.CR3"} {
+		if !strings.Contains(std, want) {
+			t.Fatalf("standard layout missing %q:\n%s", want, std)
+		}
+	}
+
+	compactLines := r.buildLines(now.Add(5*time.Second), 48, 20)
+	for _, ln := range compactLines {
+		if StringWidth(ln) > 48 {
+			t.Fatalf("compact line exceeded width 48 (got %d): %q", StringWidth(ln), ln)
+		}
+	}
+}

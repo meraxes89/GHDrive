@@ -165,6 +165,8 @@ func CheckPool(ctx context.Context, items []CheckItem, cfg CheckConfig) []CheckO
 						BytesDone:   bh,
 						FilesDone:   done,
 						FilesTotal:  total,
+						ChecksDone:  done,
+						ChecksTotal: total,
 					})
 				}
 			}

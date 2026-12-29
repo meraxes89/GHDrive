@@ -16,6 +16,9 @@ type Snapshot struct {
 	BytesDeduped int64  // Bytes avoided via dedup
 	FilesDone    int
 	FilesTotal   int
+	ChecksDone   int
+	ChecksTotal  int
+	FilesSkipped int
 	ErrorsCount  int
 	SpeedBPS     float64 // Optional precomputed rate; 0 -> EWMA computes from BytesDone
 	Message      string
@@ -29,6 +32,16 @@ type ActiveItem struct {
 	BytesDone  int64
 	BytesTotal int64
 	StartedAt  time.Time
+	RateBPS    float64 // Computed EWMA speed for this in-flight item (read-only on output)
+	ETA        time.Duration
+	ETAKnown   bool
+}
+
+type itemTrack struct {
+	item            ActiveItem
+	lastSampleTime  time.Time
+	lastSampleBytes int64
+	ewmaBPS         float64
 }
 
 const (
@@ -46,14 +59,14 @@ type StatsTracker struct {
 	lastSampleBytes int64
 	ewmaBPS         float64
 
-	active map[string]ActiveItem
+	active map[string]*itemTrack
 }
 
 // NewStatsTracker returns a StatsTracker anchored at start.
 func NewStatsTracker(start time.Time) *StatsTracker {
 	return &StatsTracker{
 		startTime: start,
-		active:    make(map[string]ActiveItem),
+		active:    make(map[string]*itemTrack),
 	}
 }
 
@@ -81,14 +94,17 @@ func (t *StatsTracker) Update(s Snapshot, now time.Time) {
 		s.UpdatedAt = now
 	}
 	if s.Phase != "" && s.Phase != t.snap.Phase {
-		// Reset EWMA sliding window & byte baseline when transitioning from
+		// Reset EWMA sliding window & transfer-lane baselines when transitioning from
 		// fast pre-transfer phases (sync/scan/check) into network transfer phases
-		// so local HDD check speed never poisons push/pull ETA.
+		// so local HDD check counts/speeds never poison push/pull progress or ETA.
 		if isPreTransferPhase(t.snap.Phase) && isTransferPhase(s.Phase) {
 			t.lastSampleTime = time.Time{}
 			t.lastSampleBytes = 0
 			t.ewmaBPS = 0
 			t.snap.BytesDone = 0
+			t.snap.BytesTotal = 0
+			t.snap.FilesDone = 0
+			t.snap.FilesTotal = 0
 			t.snap.SpeedBPS = 0
 		}
 		t.snap.Phase = s.Phase
@@ -110,6 +126,15 @@ func (t *StatsTracker) Update(s Snapshot, now time.Time) {
 	}
 	if s.FilesTotal > 0 {
 		t.snap.FilesTotal = s.FilesTotal
+	}
+	if s.ChecksDone >= t.snap.ChecksDone {
+		t.snap.ChecksDone = s.ChecksDone
+	}
+	if s.ChecksTotal > 0 {
+		t.snap.ChecksTotal = s.ChecksTotal
+	}
+	if s.FilesSkipped >= t.snap.FilesSkipped {
+		t.snap.FilesSkipped = s.FilesSkipped
 	}
 	if s.ErrorsCount >= t.snap.ErrorsCount {
 		t.snap.ErrorsCount = s.ErrorsCount
@@ -147,7 +172,8 @@ func (t *StatsTracker) Update(s Snapshot, now time.Time) {
 	t.lastSampleBytes = t.snap.BytesDone
 }
 
-// SetItem upserts an active transfer item, preserving its original StartedAt.
+// SetItem upserts an active transfer item, preserving its original StartedAt
+// and maintaining a time-decayed EWMA transfer rate for per-item speed/ETA.
 func (t *StatsTracker) SetItem(item ActiveItem, now time.Time) {
 	if item.ID == "" {
 		return
@@ -155,12 +181,60 @@ func (t *StatsTracker) SetItem(item ActiveItem, now time.Time) {
 	if item.Label == "" {
 		item.Label = item.ID
 	}
-	if prev, ok := t.active[item.ID]; ok && !prev.StartedAt.IsZero() {
-		item.StartedAt = prev.StartedAt
+	tr, ok := t.active[item.ID]
+	if !ok {
+		if item.StartedAt.IsZero() {
+			item.StartedAt = now
+		}
+		t.active[item.ID] = &itemTrack{
+			item:            item,
+			lastSampleTime:  now,
+			lastSampleBytes: item.BytesDone,
+		}
+		return
+	}
+	if !tr.item.StartedAt.IsZero() {
+		item.StartedAt = tr.item.StartedAt
 	} else if item.StartedAt.IsZero() {
 		item.StartedAt = now
 	}
-	t.active[item.ID] = item
+	if item.BytesDone < tr.item.BytesDone {
+		item.BytesDone = tr.item.BytesDone
+	}
+	if item.BytesTotal <= 0 && tr.item.BytesTotal > 0 {
+		item.BytesTotal = tr.item.BytesTotal
+	}
+	// Update per-item EWMA rate.
+	dt := now.Sub(tr.lastSampleTime)
+	if dt >= ewmaMinSample {
+		dBytes := item.BytesDone - tr.lastSampleBytes
+		if dBytes < 0 {
+			dBytes = 0
+		}
+		inst := float64(dBytes) / dt.Seconds()
+		alpha := 1.0 - math.Exp(-math.Ln2*dt.Seconds()/ewmaHalfLife.Seconds())
+		if tr.ewmaBPS <= 0 {
+			tr.ewmaBPS = inst
+		} else {
+			tr.ewmaBPS = alpha*inst + (1.0-alpha)*tr.ewmaBPS
+		}
+		tr.lastSampleTime = now
+		tr.lastSampleBytes = item.BytesDone
+	}
+	item.RateBPS = tr.ewmaBPS
+	if item.BytesTotal > 0 && item.BytesDone < item.BytesTotal && tr.ewmaBPS > 0 && !math.IsNaN(tr.ewmaBPS) && !math.IsInf(tr.ewmaBPS, 0) {
+		secs := float64(item.BytesTotal-item.BytesDone) / tr.ewmaBPS
+		if !math.IsNaN(secs) && !math.IsInf(secs, 0) && secs > 0 {
+			const maxSecs = float64(999 * 3600)
+			if secs > maxSecs {
+				item.ETA = 999 * time.Hour
+			} else {
+				item.ETA = time.Duration(secs * float64(time.Second))
+			}
+			item.ETAKnown = true
+		}
+	}
+	tr.item = item
 }
 
 // ClearItem removes an active item deterministically.
@@ -255,8 +329,8 @@ func (t *StatsTracker) SortedActiveItems() []ActiveItem {
 		return nil
 	}
 	out := make([]ActiveItem, 0, len(t.active))
-	for _, it := range t.active {
-		out = append(out, it)
+	for _, tr := range t.active {
+		out = append(out, tr.item)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].StartedAt.Equal(out[j].StartedAt) {

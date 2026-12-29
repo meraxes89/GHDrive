@@ -259,6 +259,35 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 		errsMu.Unlock()
 	}
 
+	// Compute total planned bytes upfront for accurate progress % and ETA.
+	var bytesPlanned int64
+	for _, sf := range emptyFiles {
+		bytesPlanned += sf.Size
+	}
+	for _, sf := range packFiles {
+		bytesPlanned += sf.Size
+	}
+	for _, sf := range standaloneFiles {
+		bytesPlanned += sf.Size
+	}
+	for _, sf := range chunkedFiles {
+		bytesPlanned += sf.Size
+	}
+	startPhase := "upload"
+	if len(packFiles) > 0 {
+		startPhase = "pack"
+	}
+	emit(ProgressEvent{
+		Time:         e.now(),
+		Phase:        startPhase,
+		BytesTotal:   bytesPlanned,
+		FilesDone:    0,
+		FilesTotal:   res.FilesPlanned,
+		ChecksDone:   res.FilesChecked,
+		ChecksTotal:  res.FilesChecked,
+		FilesSkipped: res.FilesSkipped,
+	})
+
 	// 4a. Empty files -> direct OpPut.
 	for _, sf := range emptyFiles {
 		if ctx.Err() != nil {
@@ -461,10 +490,14 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 		Time:         e.now(),
 		Phase:        "done",
 		BytesDone:    res.BytesLogical,
+		BytesTotal:   bytesPlanned,
 		BytesWire:    res.BytesWire,
 		BytesDeduped: res.BytesSavedDedup,
 		FilesDone:    res.FilesDone,
 		FilesTotal:   res.FilesPlanned,
+		ChecksDone:   res.FilesChecked,
+		ChecksTotal:  res.FilesChecked,
+		FilesSkipped: res.FilesSkipped,
 		ErrorsCount:  len(res.Errors),
 	})
 	if finalErr != nil {
@@ -777,6 +810,21 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 		errsMu.Unlock()
 	}
 
+	var bytesPlanned int64
+	for _, t := range needed {
+		bytesPlanned += t.Entry.Size
+	}
+	emit(ProgressEvent{
+		Time:         e.now(),
+		Phase:        "pull",
+		BytesTotal:   bytesPlanned,
+		FilesDone:    0,
+		FilesTotal:   res.FilesPlanned,
+		ChecksDone:   res.FilesChecked,
+		ChecksTotal:  res.FilesChecked,
+		FilesSkipped: res.FilesSkipped,
+	})
+
 	// 1. Empty files.
 	for _, t := range plan.EmptyFiles {
 		if err := os.MkdirAll(filepath.Dir(t.LocalPath), 0o755); err != nil {
@@ -884,13 +932,17 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 	}
 
 	emit(ProgressEvent{
-		Time:        e.now(),
-		Phase:       "done",
-		BytesDone:   res.BytesLogical,
-		BytesWire:   res.BytesWire,
-		FilesDone:   res.FilesDone,
-		FilesTotal:  res.FilesPlanned,
-		ErrorsCount: len(res.Errors),
+		Time:         e.now(),
+		Phase:        "done",
+		BytesDone:    res.BytesLogical,
+		BytesTotal:   bytesPlanned,
+		BytesWire:    res.BytesWire,
+		FilesDone:    res.FilesDone,
+		FilesTotal:   res.FilesPlanned,
+		ChecksDone:   res.FilesChecked,
+		ChecksTotal:  res.FilesChecked,
+		FilesSkipped: res.FilesSkipped,
+		ErrorsCount:  len(res.Errors),
 	})
 	if opts.Budget.Tripped() && ctx.Err() == nil {
 		return res, ErrMaxTransferReached
