@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -190,8 +191,11 @@ func TestCLI_SetupNonTTYAndReadOnlyFlags(t *testing.T) {
 		Out: &stdout,
 		Err: &stderr,
 	})
-	if code != ExitOK || !strings.Contains(stdout.String(), cfgPath) {
-		t.Fatalf("expected --path --json exit 0 containing path, got code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	var pathResp struct {
+		ConfigPath string `json:"config_path"`
+	}
+	if code != ExitOK || json.Unmarshal(stdout.Bytes(), &pathResp) != nil || pathResp.ConfigPath != cfgPath {
+		t.Fatalf("expected --path --json exit 0 with config_path=%q, got code=%d out=%q err=%q", cfgPath, code, stdout.String(), stderr.String())
 	}
 
 	// --show --json masks token strictly.
