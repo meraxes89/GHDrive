@@ -6,13 +6,74 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meraxes89/GHDrive/internal/config"
 	"github.com/meraxes89/GHDrive/internal/engine"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
+
+type extendedFilterFlags struct {
+	minSize          string
+	maxSize          string
+	minAge           string
+	maxAge           string
+	excludeIfPresent []string
+}
+
+func (ef *extendedFilterFlags) register(f *pflag.FlagSet) {
+	f.StringVar(&ef.minSize, "min-size", "", "Skip files smaller than N bytes (e.g. 10KiB)")
+	f.StringVar(&ef.maxSize, "max-size", "", "Skip files larger than N bytes (0 matches empty files only)")
+	f.StringVar(&ef.minAge, "min-age", "", "Skip files newer than duration/timestamp (e.g. 7d, 3M, 2026-01-01)")
+	f.StringVar(&ef.maxAge, "max-age", "", "Skip files older than duration/timestamp (e.g. 24h, 2w, 1y)")
+	f.StringArrayVar(&ef.excludeIfPresent, "exclude-if-present", nil, "Skip directory if bare marker file exists (e.g. .nobackup)")
+}
+
+func (ef *extendedFilterFlags) build(rules []engine.FilterRule, now time.Time) (*engine.FilterConfig, error) {
+	if ef.minSize == "" && ef.maxSize == "" && ef.minAge == "" && ef.maxAge == "" && len(ef.excludeIfPresent) == 0 {
+		return nil, nil
+	}
+	fc := engine.DefaultFilterConfig()
+	fc.Rules = rules
+	fc.Now = now
+	if ef.minSize != "" {
+		n, err := config.ParseSize(ef.minSize)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --min-size %q: %w", ef.minSize, err)
+		}
+		fc.MinSize = n
+	}
+	if ef.maxSize != "" {
+		n, err := config.ParseSize(ef.maxSize)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --max-size %q: %w", ef.maxSize, err)
+		}
+		fc.MaxSize = n
+	}
+	if ef.minAge != "" {
+		d, err := engine.ParseAge(ef.minAge, now)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --min-age %q: %w", ef.minAge, err)
+		}
+		fc.MinAge = d
+	}
+	if ef.maxAge != "" {
+		d, err := engine.ParseAge(ef.maxAge, now)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --max-age %q: %w", ef.maxAge, err)
+		}
+		fc.MaxAge = d
+	}
+	if err := engine.ValidateExcludeIfPresent(ef.excludeIfPresent); err != nil {
+		return nil, err
+	}
+	fc.ExcludeIfPresent = ef.excludeIfPresent
+	return &fc, nil
+}
 
 func newPushCmd(rc *rootContext) *cobra.Command {
 	var opts engine.PushOptions
 	var rules []engine.FilterRule
+	var fFlags extendedFilterFlags
 	var commitBytes, maxRAM, maxStaging, maxTransfer int64
 	var cutoffStr, orderStr string
 
@@ -29,13 +90,21 @@ func newPushCmd(rc *rootContext) *cobra.Command {
 			if err != nil {
 				return usageErr("%v", err)
 			}
+			fc, err := fFlags.build(rules, time.Now())
+			if err != nil {
+				return usageErr("%v", err)
+			}
 			opts.OrderBy = order
 			opts.LocalRoot = args[0]
 			if len(args) == 2 {
 				opts.RemotePrefix = normalizeCLIRemoteRoot(args[1])
 			}
+			if err := engine.ValidateBackupConfig(opts.Backup, opts.RemotePrefix); err != nil {
+				return usageErr("%v", err)
+			}
 			opts.DryRun = rc.gf.dryRun
 			opts.Filters = rules
+			opts.FilterConfig = fc
 			opts.CommitEveryBytes = commitBytes
 			opts.MaxRAMBuffer = maxRAM
 			opts.MaxStagingDiskBytes = maxStaging
@@ -122,15 +191,20 @@ func newPushCmd(rc *rootContext) *cobra.Command {
 	f.Var(&byteSizeValue{target: &maxTransfer}, "max-transfer", "Stop cleanly after transferring N bytes (e.g. 2GiB)")
 	f.StringVar(&cutoffStr, "cutoff-mode", "soft", "Quota cutoff mode: soft, hard, or cautious")
 	f.StringVar(&orderStr, "order-by", "name,asc", "Transfer order: name|size|modtime[,asc|desc]")
+	f.StringVar(&opts.Backup.Dir, "backup-dir", "", "Move overwritten/deleted remote files into this prefix (zero-copy)")
+	f.StringVar(&opts.Backup.Suffix, "suffix", "", "Suffix appended to backed-up files (requires --backup-dir)")
+	f.BoolVar(&opts.Backup.KeepExtension, "suffix-keep-extension", false, "Insert --suffix before file extension (requires --backup-dir)")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "include"}, "include", "Include glob pattern (ordered)")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "exclude"}, "exclude", "Exclude glob pattern (ordered)")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "filter"}, "filter", "Ordered filter rule ('+ <glob>' or '- <glob>')")
+	fFlags.register(f)
 	return cmd
 }
 
 func newPullCmd(rc *rootContext) *cobra.Command {
 	var opts engine.PullOptions
 	var rules []engine.FilterRule
+	var fFlags extendedFilterFlags
 	var noOverwrite bool
 	var noSync bool
 	var mergeGap, maxTransfer int64
@@ -149,6 +223,10 @@ func newPullCmd(rc *rootContext) *cobra.Command {
 			if err != nil {
 				return usageErr("%v", err)
 			}
+			fc, err := fFlags.build(rules, time.Now())
+			if err != nil {
+				return usageErr("%v", err)
+			}
 			opts.OrderBy = order
 			opts.RemotePrefix = normalizeCLIRemoteRoot(args[0])
 			opts.LocalRoot = args[1]
@@ -156,6 +234,7 @@ func newPullCmd(rc *rootContext) *cobra.Command {
 			opts.SyncFirst = engine.BoolPtr(!noSync)
 			opts.Overwrite = engine.BoolPtr(!noOverwrite)
 			opts.Filters = rules
+			opts.FilterConfig = fc
 			opts.RangeMergeGap = mergeGap
 			opts.MtimeToleranceSet = cmd.Flags().Changed("mtime-tolerance")
 
@@ -233,6 +312,7 @@ func newPullCmd(rc *rootContext) *cobra.Command {
 	f.Var(&orderedFilterValue{rules: &rules, mode: "include"}, "include", "Include glob pattern (ordered)")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "exclude"}, "exclude", "Exclude glob pattern (ordered)")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "filter"}, "filter", "Ordered filter rule ('+ <glob>' or '- <glob>')")
+	fFlags.register(f)
 	return cmd
 }
 

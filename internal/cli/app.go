@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -246,6 +247,10 @@ func (rc *rootContext) buildApp(ctx context.Context, prof appProfile) (*App, err
 				if !ok || pinned == "" {
 					_ = idx.SetState("vault_id", app.Vault.VaultID)
 				}
+			}
+			// Persist non-secret verified vault header for offline `ghdrive check`.
+			if rawVH, merr := json.Marshal(app.Vault); merr == nil {
+				_ = idx.SetState(manifest.VaultHeaderStateKey, string(rawVH))
 			}
 		}
 	}

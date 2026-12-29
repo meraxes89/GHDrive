@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GHDrive — {{.Path}}</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; padding: 1.25rem; max-width: 960px; margin-inline: auto; line-height: 1.4; }
+  header { display: flex; flex-wrap: wrap; gap: .75rem; align-items: baseline; justify-content: space-between; border-bottom: 1px solid #8884; padding-bottom: .75rem; margin-bottom: 1rem; }
+  h1 { font-size: 1.15rem; margin: 0; word-break: break-all; }
+  input[type=search] { padding: .35rem .6rem; border: 1px solid #8886; border-radius: 6px; min-width: 200px; background: transparent; color: inherit; }
+  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+  th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid #8883; }
+  th { font-weight: 600; opacity: .75; }
+  td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  a { color: #2563eb; text-decoration: none; word-break: break-all; }
+  a:hover { text-decoration: underline; }
+  @media (prefers-color-scheme: dark) { a { color: #60a5fa; } }
+  .muted { opacity: .65; font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GHDrive: <code>{{.Path}}</code></h1>
+  <input id="filter" type="search" placeholder="Filter entries..." aria-label="Filter entries">
+</header>
+<table>
+  <thead>
+    <tr><th>Name</th><th class="num">Size</th><th>Modified</th></tr>
+  </thead>
+  <tbody id="rows">
+    {{if .ParentHref}}
+    <tr><td colspan="3"><a href="{{.ParentHref}}">.. (Parent directory)</a></td></tr>
+    {{end}}
+    {{range .Entries}}
+    <tr data-name="{{.Name}}">
+      <td><a href="{{.Href}}">{{.Name}}{{if .IsDir}}/{{end}}</a></td>
+      <td class="num">{{if .IsDir}}&mdash;{{else}}{{.HumanSize}}{{end}}</td>
+      <td class="muted">{{.ModTime}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="3" class="muted">Empty directory.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+<script>
+(function () {
+  var input = document.getElementById('filter');
+  var rows = document.querySelectorAll('#rows tr[data-name]');
+  input.addEventListener('input', function () {
+    var q = input.value.toLowerCase();
+    for (var i = 0; i < rows.length; i++) {
+      var name = rows[i].getAttribute('data-name').toLowerCase();
+      rows[i].style.display = name.indexOf(q) !== -1 ? '' : 'none';
+    }
+  });
+})();
+</script>
+</body>
+</html>

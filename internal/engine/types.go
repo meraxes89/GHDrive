@@ -75,6 +75,8 @@ type PushOptions struct {
 	AllowEmptyRootDelete   bool
 	MaxDelete              int // 0 => DefaultMaxDelete; -1 => unlimited
 	Filters                []FilterRule
+	FilterConfig           *FilterConfig // Optional extended size/age/exclude-if-present filters
+	Backup                 BackupConfig
 	UploadWorkers          int
 	EncryptWorkers         int
 	CommitEveryBlob        int
@@ -116,6 +118,7 @@ type PullOptions struct {
 	Checkers           int
 	Overwrite          *bool // nil defaults to true
 	Filters            []FilterRule
+	FilterConfig       *FilterConfig // Optional extended size/age/exclude-if-present filters
 	DownloadWorkers    int
 	CoalesceRatio      float64
 	CoalesceMinEntries int
@@ -183,6 +186,7 @@ type TransferResult struct {
 	FilesSkippedLimit    int  `json:"files_skipped_limit,omitempty"`
 	FilesDone            int
 	FilesDeleted         int
+	FilesBackedUp        int
 	FilesFailed          int
 	BlobsUploaded        int
 	BlobsDeduped         int

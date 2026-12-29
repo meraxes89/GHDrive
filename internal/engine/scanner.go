@@ -30,14 +30,27 @@ type ScanResult struct {
 	Files         []ScannedFile
 	EmptyDirs     []string
 	ExcludedPaths map[string]struct{}
+	ExcludedDirs  map[string]struct{}
+	RootExcluded  bool
 	HasScanError  bool
 	Warnings      []string
 	Errors        []TransferError
 }
 
+func hasExcludeMarker(dirAbs string, markers []string) bool {
+	for _, m := range markers {
+		info, err := os.Lstat(filepath.Join(dirAbs, m))
+		if err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 func scanLocal(opts PushOptions, filter *Filter) (ScanResult, error) {
 	var res ScanResult
 	res.ExcludedPaths = make(map[string]struct{})
+	res.ExcludedDirs = make(map[string]struct{})
 
 	rootAbs, err := filepath.Abs(opts.LocalRoot)
 	if err != nil {
@@ -61,7 +74,11 @@ func scanLocal(opts PushOptions, filter *Filter) (ScanResult, error) {
 			res.Errors = append(res.Errors, TransferError{Op: "scan", Path: logical, Cause: err})
 			return res, nil
 		}
-		if !filter.Match(logical) {
+		if opts.Backup.IsInBackupDir(logical) {
+			res.ExcludedPaths[logical] = struct{}{}
+			return res, nil
+		}
+		if !filter.MatchMeta(logical, rootInfo.Size(), rootInfo.ModTime().UnixNano()) {
 			res.ExcludedPaths[logical] = struct{}{}
 			return res, nil
 		}
@@ -77,6 +94,12 @@ func scanLocal(opts PushOptions, filter *Filter) (ScanResult, error) {
 
 	if !rootInfo.IsDir() {
 		return res, fmt.Errorf("%w: LocalRoot %q is not a regular file or directory", ErrInvalidConfig, rootAbs)
+	}
+
+	markers := filter.Markers()
+	if len(markers) > 0 && hasExcludeMarker(rootAbs, markers) {
+		res.RootExcluded = true
+		return res, nil
 	}
 
 	var ignoreMatcher *config.IgnoreMatcher
@@ -141,6 +164,14 @@ func scanLocal(opts PushOptions, filter *Filter) (ScanResult, error) {
 		}
 
 		if typ.IsDir() {
+			if opts.Backup.IsInBackupDir(logical) {
+				res.ExcludedDirs[logical] = struct{}{}
+				return filepath.SkipDir
+			}
+			if len(markers) > 0 && hasExcludeMarker(p, markers) {
+				res.ExcludedDirs[logical] = struct{}{}
+				return filepath.SkipDir
+			}
 			dirHasChild[logical] = dirHasChild[logical]
 			parent, _ := manifest.SplitParentName(logical)
 			if parent != "" {
@@ -149,7 +180,7 @@ func scanLocal(opts PushOptions, filter *Filter) (ScanResult, error) {
 			return nil
 		}
 
-		if !filter.Match(logical) {
+		if opts.Backup.IsInBackupDir(logical) {
 			res.ExcludedPaths[logical] = struct{}{}
 			return nil
 		}
@@ -158,6 +189,10 @@ func scanLocal(opts PushOptions, filter *Filter) (ScanResult, error) {
 		if err != nil {
 			res.HasScanError = true
 			res.Errors = append(res.Errors, TransferError{Op: "scan", Path: logical, Cause: err})
+			return nil
+		}
+		if !filter.MatchMeta(logical, info.Size(), info.ModTime().UnixNano()) {
+			res.ExcludedPaths[logical] = struct{}{}
 			return nil
 		}
 		parent, _ := manifest.SplitParentName(logical)

@@ -104,6 +104,12 @@ ghdrive -P push ./docs docs                  # Force live progress bar (hotkeys:
 ghdrive --stats-one-line push ./docs docs    # Compact single-line TTY progress
 ghdrive --stats 30s push ./docs docs         # Non-TTY periodic progress every 30s (0 = milestones)
 ghdrive pull "" ./hdd --checkers 4           # Cross-device OTG resume with smart hash fallback
+ghdrive push ./docs docs --backup-dir _bak --suffix .old --suffix-keep-extension  # Zero-copy rollback on overwrite/delete
+ghdrive push ./photos photos --min-size 10KiB --max-age 3M --exclude-if-present .nobackup
+ghdrive check ./docs docs                    # Offline BLAKE3 diff (exit 4 on diff; --fast / --size-only / --sync)
+ghdrive selfupdate --check                   # Check GitHub Releases (install with --yes, SHA-256 + self-test)
+ghdrive serve http --addr 127.0.0.1:8080     # Read-only web UI + video Range streaming (64 MiB frame cache)
+ghdrive serve webdav --addr 127.0.0.1:8080 --user me --pass-file ./pw.txt  # Read-only WebDAV (Depth: 0|1)
 ghdrive -v push ./docs docs                  # INFO logs (-vv for DEBUG, -q for ERROR only)
 ghdrive --log-file ./ghdrive.log --log-file-format json sync   # Rotating 0600 JSON log file
 ghdrive completion bash                      # Tab-completion (bash/zsh/fish/powershell)

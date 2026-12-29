@@ -22,6 +22,7 @@ type commitUnit struct {
 type batchCommitter struct {
 	mgr       *manifest.Manager
 	now       func() time.Time
+	backup    BackupConfig
 	everyBlob int
 	everyOps  int
 	everyByte int64
@@ -38,6 +39,7 @@ type batchCommitter struct {
 	lastFlush       time.Time
 	eventsCommitted int
 	filesCommitted  int
+	filesBackedUp   int
 	failedOutEvents int
 	failedOutBytes  int64
 	outboxHalted    bool
@@ -71,6 +73,7 @@ func newBatchCommitter(mgr *manifest.Manager, now func() time.Time, opts PushOpt
 	return &batchCommitter{
 		mgr:       mgr,
 		now:       now,
+		backup:    opts.Backup,
 		everyBlob: everyBlob,
 		everyOps:  everyOps,
 		everyByte: everyByte,
@@ -96,12 +99,36 @@ func (c *batchCommitter) add(ctx context.Context, u commitUnit) error {
 		c.mu.Unlock()
 		return ErrCommitBackpressure
 	}
-	c.pendingOps = append(c.pendingOps, u.ops...)
+	ops := u.ops
+	if c.backup.Enabled() {
+		expanded := make([]manifest.EventOp, 0, len(ops)*2)
+		for _, op := range ops {
+			if op.Kind == manifest.OpPut && op.EntryKind == manifest.KindFile && !c.backup.IsInBackupDir(op.Path) {
+				old, exists, gerr := c.mgr.Index.GetEntry(op.Path)
+				if gerr != nil {
+					c.mu.Unlock()
+					return gerr
+				}
+				if exists && old.Kind == manifest.KindFile {
+					bp, berr := c.backup.BackupPath(op.Path)
+					if berr != nil {
+						c.mu.Unlock()
+						return berr
+					}
+					expanded = append(expanded, backupPutOp(bp, old))
+					c.filesBackedUp++
+				}
+			}
+			expanded = append(expanded, op)
+		}
+		ops = expanded
+	}
+	c.pendingOps = append(c.pendingOps, ops...)
 	c.pendingBlobs += u.blobCount
 	if u.estBytes > 0 {
 		c.pendingBytes += u.estBytes
 	} else {
-		for _, op := range u.ops {
+		for _, op := range ops {
 			c.pendingBytes += estimateOpBytes(op)
 		}
 	}
@@ -169,6 +196,12 @@ func (c *batchCommitter) flush(ctx context.Context) error {
 	c.filesCommitted += files
 	c.mu.Unlock()
 	return nil
+}
+
+func (c *batchCommitter) backedUp() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.filesBackedUp
 }
 
 func (c *batchCommitter) stats() (events, files int) {

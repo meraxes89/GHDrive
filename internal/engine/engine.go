@@ -99,7 +99,13 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 	if opts.LocalRoot == "" {
 		return res, fmt.Errorf("%w: empty LocalRoot", ErrInvalidConfig)
 	}
-	filter := NewFilter(opts.Filters)
+	if err := ValidateBackupConfig(opts.Backup, opts.RemotePrefix); err != nil {
+		return res, err
+	}
+	filter, err := resolveFilter(opts.Filters, opts.FilterConfig, start)
+	if err != nil {
+		return res, err
+	}
 
 	// 1. Outbox-guarded Sync (S6 Contract #3).
 	if opts.syncFirst() {
@@ -397,21 +403,43 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 			finalErr = ctx.Err()
 		case len(deletePaths) > 0:
 			ops := make([]manifest.EventOp, 0, len(deletePaths))
+			backedUp := 0
 			for _, p := range deletePaths {
+				if opts.Backup.Enabled() {
+					old, exists, gerr := e.deps.Manifest.Index.GetEntry(p)
+					if gerr != nil {
+						finalErr = gerr
+						break
+					}
+					if exists && old.Kind == manifest.KindFile {
+						bp, berr := opts.Backup.BackupPath(p)
+						if berr != nil {
+							finalErr = berr
+							break
+						}
+						ops = append(ops, backupMoveOp(p, bp, old))
+						backedUp++
+						continue
+					}
+				}
 				ops = append(ops, manifest.EventOp{Kind: manifest.OpDelete, Path: p})
 			}
-			if cerr := committer.add(ctx, commitUnit{ops: ops}); cerr != nil {
-				finalErr = cerr
-			} else if ferr := committer.flush(ctx); ferr != nil {
-				finalErr = ferr
-			} else {
-				res.FilesDeleted = len(deletePaths)
-				emit(ProgressEvent{Time: e.now(), Phase: "delete", Message: fmt.Sprintf("deleted %d remote files", len(deletePaths))})
+			if finalErr == nil {
+				if cerr := committer.add(ctx, commitUnit{ops: ops}); cerr != nil {
+					finalErr = cerr
+				} else if ferr := committer.flush(ctx); ferr != nil {
+					finalErr = ferr
+				} else {
+					res.FilesDeleted = len(deletePaths)
+					res.FilesBackedUp += backedUp
+					emit(ProgressEvent{Time: e.now(), Phase: "delete", Message: fmt.Sprintf("deleted %d remote files", len(deletePaths))})
+				}
 			}
 		}
 	}
 
 	evCount, _ := committer.stats()
+	res.FilesBackedUp += committer.backedUp()
 	res.FilesDone = int(stats.filesDone.Load())
 	res.FilesFailed = int(stats.filesFailed.Load())
 	res.BlobsUploaded = int(stats.blobsUploaded.Load())
@@ -448,6 +476,20 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 	return res, nil
 }
 
+func resolveFilter(rules []FilterRule, fc *FilterConfig, now time.Time) (*Filter, error) {
+	if fc == nil {
+		return NewFilter(rules), nil
+	}
+	cfg := *fc
+	if len(cfg.Rules) == 0 && len(rules) > 0 {
+		cfg.Rules = rules
+	}
+	if cfg.Now.IsZero() {
+		cfg.Now = now
+	}
+	return NewFilterFromConfig(cfg, now)
+}
+
 func (e *Engine) planRemoteDeletes(
 	opts PushOptions,
 	filter *Filter,
@@ -456,6 +498,9 @@ func (e *Engine) planRemoteDeletes(
 ) ([]string, error) {
 	if scan.HasScanError && !opts.AllowDeleteOnScanError {
 		return nil, fmt.Errorf("%w: scan errors present; refusing DeleteRemote", ErrDeleteAborted)
+	}
+	if scan.RootExcluded {
+		return nil, fmt.Errorf("%w: LocalRoot excluded by marker file; refusing DeleteRemote", ErrDeleteAborted)
 	}
 	if len(scan.Files) == 0 && !opts.AllowEmptyRootDelete {
 		return nil, fmt.Errorf("%w: empty LocalRoot; refusing DeleteRemote", ErrDeleteAborted)
@@ -473,6 +518,10 @@ func (e *Engine) planRemoteDeletes(
 		if prefix != "" && ent.Path != prefix && !strings.HasPrefix(ent.Path, prefix+"/") {
 			continue
 		}
+		// Unconditionally protect BackupConfig.Dir (never overridden by --delete-excluded).
+		if opts.Backup.IsInBackupDir(ent.Path) {
+			continue
+		}
 		if _, seen := seenLogical[ent.Path]; seen {
 			continue
 		}
@@ -480,7 +529,10 @@ func (e *Engine) planRemoteDeletes(
 			if _, excl := scan.ExcludedPaths[ent.Path]; excl {
 				continue
 			}
-			if !filter.Match(ent.Path) {
+			if IsInExcludedDir(ent.Path, scan.ExcludedDirs, scan.RootExcluded) {
+				continue
+			}
+			if !filter.MatchMeta(ent.Path, ent.Size, ent.ModTimeNS) {
 				continue
 			}
 		}
@@ -536,15 +588,48 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 	}
 
 	prefix := normalizeRemotePrefix(opts.RemotePrefix)
-	filter := NewFilter(opts.Filters)
+	filter, err := resolveFilter(opts.Filters, opts.FilterConfig, start)
+	if err != nil {
+		return res, err
+	}
 	all, err := e.deps.Manifest.Index.ListAllEntries(false)
 	if err != nil {
 		return res, err
 	}
 
+	// Pre-pass: collect remote directories containing an --exclude-if-present marker file.
+	var excludedDirs map[string]struct{}
+	rootExcluded := false
+	if markers := filter.Markers(); len(markers) > 0 {
+		markerSet := make(map[string]struct{}, len(markers))
+		for _, m := range markers {
+			markerSet[m] = struct{}{}
+		}
+		excludedDirs = make(map[string]struct{})
+		for _, ent := range all {
+			if ent.Kind != manifest.KindFile {
+				continue
+			}
+			parent, base := manifest.SplitParentName(ent.Path)
+			if _, ok := markerSet[base]; !ok {
+				continue
+			}
+			if parent == prefix {
+				rootExcluded = true
+			} else if prefix == "" && parent == "" {
+				rootExcluded = true
+			} else if prefix == "" || strings.HasPrefix(parent, prefix+"/") {
+				excludedDirs[parent] = struct{}{}
+			}
+		}
+	}
+
 	var targets []pullTarget
 	for _, ent := range all {
 		if ent.Kind != manifest.KindFile {
+			continue
+		}
+		if IsInExcludedDir(ent.Path, excludedDirs, rootExcluded) {
 			continue
 		}
 		var rel string
@@ -557,7 +642,7 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 		} else {
 			continue
 		}
-		if !filter.Match(ent.Path) {
+		if !filter.MatchMeta(ent.Path, ent.Size, ent.ModTimeNS) {
 			continue
 		}
 		if err := manifest.ValidateLogicalPath(rel); err != nil {

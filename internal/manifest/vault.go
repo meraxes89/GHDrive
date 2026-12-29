@@ -182,3 +182,40 @@ func OpenVault(ctx context.Context, store storage.BlobStore, passphrase []byte) 
 	}
 	return vh, kr, nil
 }
+
+// VaultHeaderStateKey is the meta_state key storing verified non-secret vault.json.
+const VaultHeaderStateKey = "vault_header_json"
+
+// DeriveKeyringFromHeader validates KDF bounds on a cached VaultHeader and
+// derives the S2 Keyring offline without contacting the remote store.
+func DeriveKeyringFromHeader(vh VaultHeader, passphrase []byte) (*crypto.Keyring, error) {
+	if vh.Magic != VaultMagic || vh.Version != VaultVersion {
+		return nil, fmt.Errorf("%w: bad magic %q or version %d", ErrVaultTampered, vh.Magic, vh.Version)
+	}
+	if vh.KDF.Algo != "argon2id" {
+		return nil, fmt.Errorf("%w: unsupported kdf algo %q", ErrVaultTampered, vh.KDF.Algo)
+	}
+	salt, err := base64.StdEncoding.DecodeString(vh.KDF.SaltB64)
+	if err != nil || len(salt) != crypto.SaltSize {
+		return nil, fmt.Errorf("%w: invalid salt", ErrVaultTampered)
+	}
+	params := crypto.KDFParams{
+		Time:      vh.KDF.Time,
+		MemoryKiB: vh.KDF.MemoryKiB,
+		Threads:   vh.KDF.Threads,
+		Salt:      salt,
+	}
+	if err := params.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrVaultTampered, err)
+	}
+	masterKey, err := crypto.DeriveMasterKey(config.NewSecret(string(passphrase)), params)
+	if err != nil {
+		return nil, err
+	}
+	kr, err := crypto.NewKeyring(1, masterKey, salt)
+	clear(masterKey[:])
+	if err != nil {
+		return nil, err
+	}
+	return kr, nil
+}
