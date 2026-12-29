@@ -13,6 +13,7 @@ const (
 	MaxAssetSizeBytes       int64 = 2 * 1024 * 1024 * 1024 // 2 GiB GitHub hard limit
 	DefaultMaxAssetsPerVol  int   = 1000                   // GitHub hard cap (S6 rolls over at 950)
 	MaxErrorBodyBytes       int64 = 64 * 1024              // Cap error body reads to prevent OOM
+	MaxAPIBodyBytes         int64 = 64 * 1024 * 1024       // Cap 2xx API JSON body reads (multi-release asset lists)
 	DefaultStarterZombieTTL       = 15 * time.Minute
 )
 

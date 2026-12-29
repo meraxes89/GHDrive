@@ -1037,9 +1037,31 @@ func (s *GitHubReleaseStore) doAPI(
 		}
 
 		s.pacer.ObserveHeaders(resp.Header)
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBodyBytes))
+		var (
+			body    []byte
+			readErr error
+		)
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			body, readErr = io.ReadAll(io.LimitReader(resp.Body, MaxAPIBodyBytes+1))
+			if readErr == nil && int64(len(body)) > MaxAPIBodyBytes {
+				readErr = fmt.Errorf("API response body exceeded %d byte limit", MaxAPIBodyBytes)
+			}
+		} else {
+			body, _ = io.ReadAll(io.LimitReader(resp.Body, MaxErrorBodyBytes))
+		}
 		drainAndClose(resp.Body)
 		cancel()
+		if readErr != nil {
+			lastErr = readErr
+			wait := s.pacer.OnError(isCanary)
+			if attempt == s.maxRetries || ctx.Err() != nil {
+				return nil, nil, readErr
+			}
+			if serr := s.pacer.clock.Sleep(ctx, wait); serr != nil {
+				return nil, nil, serr
+			}
+			continue
+		}
 
 		msg := extractGHMessage(body)
 		if isRateLimitResponse(resp.StatusCode, resp.Header, msg) {
