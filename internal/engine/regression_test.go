@@ -300,13 +300,19 @@ func TestRegression_DeleteRemoteSafetyBarriers(t *testing.T) {
 
 func TestRegression_PullCaseCollisionAndSymlinkEscape(t *testing.T) {
 	env := newTestEnv(t, "dev1", nil)
-	src := filepath.Join(env.root, "src")
+	// Use two separate source directories so both case-colliding logical paths
+	// are pushed even on case-insensitive filesystems (e.g. Windows NTFS).
+	srcUpper := filepath.Join(env.root, "srcUpper")
+	srcLower := filepath.Join(env.root, "srcLower")
 	dst := filepath.Join(env.root, "dst")
-	writeTestFile(t, filepath.Join(src, "README.md"), []byte("upper"))
-	writeTestFile(t, filepath.Join(src, "readme.md"), []byte("lower"))
+	writeTestFile(t, filepath.Join(srcUpper, "README.md"), []byte("upper"))
+	writeTestFile(t, filepath.Join(srcLower, "readme.md"), []byte("lower"))
 
-	if _, err := env.eng.Push(context.Background(), PushOptions{LocalRoot: src}); err != nil {
-		t.Fatalf("Push: %v", err)
+	if _, err := env.eng.Push(context.Background(), PushOptions{LocalRoot: srcUpper}); err != nil {
+		t.Fatalf("Push upper: %v", err)
+	}
+	if _, err := env.eng.Push(context.Background(), PushOptions{LocalRoot: srcLower}); err != nil {
+		t.Fatalf("Push lower: %v", err)
 	}
 	if _, err := env.eng.Pull(context.Background(), PullOptions{LocalRoot: dst}); !errors.Is(err, ErrCaseCollision) {
 		t.Fatalf("expected ErrCaseCollision, got %v", err)
@@ -319,7 +325,9 @@ func TestRegression_PullCaseCollisionAndSymlinkEscape(t *testing.T) {
 	outside := filepath.Join(env2.root, "outside")
 	_ = os.MkdirAll(outside, 0o755)
 	_ = os.MkdirAll(dst2, 0o755)
-	_ = os.Symlink(outside, filepath.Join(dst2, "escape"))
+	if err := os.Symlink(outside, filepath.Join(dst2, "escape")); err != nil {
+		t.Skipf("symlinks unavailable on this platform: %v", err)
+	}
 	writeTestFile(t, filepath.Join(src2, "escape", "pwn.txt"), []byte("nope"))
 
 	if _, err := env2.eng.Push(context.Background(), PushOptions{LocalRoot: src2}); err != nil {
