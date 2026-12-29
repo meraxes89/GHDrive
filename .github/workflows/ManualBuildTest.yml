@@ -1,0 +1,165 @@
+# ============================================================================
+# ManualBuildTest.yml — On-demand, artifact-only test build pipeline.
+#
+# Triggered strictly via workflow_dispatch on the branch/commit selected in the
+# GitHub Actions UI. Builds the chosen platform in either "release" mode
+# (same reproducible versioned archive as release.yml, without publishing)
+# or "normal" mode (plain dev binary). Uploads results exclusively to the
+# workflow run's Artifacts tab: no GitHub Release, no tags, contents: read.
+# ============================================================================
+name: Manual Build Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target platform to build'
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - linux/amd64
+          - linux/arm64
+          - windows/amd64
+          - android/arm64
+      build_type:
+        description: 'Build mode (release = versioned reproducible archive, normal = plain dev binary)'
+        type: choice
+        required: true
+        default: release
+        options:
+          - release
+          - normal
+      version:
+        description: 'Version tag for release mode (e.g. v0.2.0-test); ignored in normal mode'
+        type: string
+        required: false
+        default: v0.0.0-manual
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-build-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  prepare:
+    name: Resolve build matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      module: ${{ steps.meta.outputs.module }}
+      source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
+      build_date: ${{ steps.meta.outputs.build_date }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: meta
+        run: |
+          echo "module=$(go list -m)" >> "$GITHUB_OUTPUT"
+          echo "source_date_epoch=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
+      - id: matrix
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          ALL='[{"goos":"linux","goarch":"amd64"},{"goos":"linux","goarch":"arm64"},{"goos":"windows","goarch":"amd64"},{"goos":"android","goarch":"arm64"}]'
+          case "$PLATFORM" in
+            all)
+              MATRIX="$ALL"
+              ;;
+            linux/amd64|linux/arm64|windows/amd64|android/arm64)
+              GOOS="${PLATFORM%/*}"
+              GOARCH="${PLATFORM#*/}"
+              MATRIX="[{\"goos\":\"${GOOS}\",\"goarch\":\"${GOARCH}\"}]"
+              ;;
+            *)
+              echo "::error::unsupported platform '$PLATFORM'" >&2
+              exit 2
+              ;;
+          esac
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }} (${{ inputs.build_type }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          BUILD_TYPE: ${{ inputs.build_type }}
+          VERSION: ${{ inputs.version }}
+          MOD: ${{ needs.prepare.outputs.module }}
+          EPOCH: ${{ needs.prepare.outputs.source_date_epoch }}
+          BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          EXE=""
+          if [ "$GOOS" = "windows" ]; then EXE=".exe"; fi
+
+          if [ "$BUILD_TYPE" = "release" ]; then
+            printf '%s' "$VERSION" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$' || {
+              echo "::error::invalid version '$VERSION' (expected vMAJOR.MINOR.PATCH[-suffix])" >&2
+              exit 2
+            }
+            DIR="ghdrive_${VERSION}_${GOOS}_${GOARCH}"
+            mkdir -p "$DIR"
+            OUT="${DIR}/ghdrive${EXE}"
+            LDFLAGS="-s -w -X ${MOD}/internal/cli.buildVersion=${VERSION} -X ${MOD}/internal/cli.buildCommit=${GITHUB_SHA} -X ${MOD}/internal/cli.buildDate=${BUILD_DATE}"
+          else
+            DIR=""
+            OUT="dist/ghdrive_${GOOS}_${GOARCH}${EXE}"
+            LDFLAGS="-s -w -X ${MOD}/internal/cli.buildVersion=dev"
+          fi
+
+          CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -buildvcs=false \
+            -ldflags "$LDFLAGS" -o "$OUT" ./cmd/ghdrive
+          go version -m "$OUT" | grep -q 'CGO_ENABLED=0'
+
+          if [ "$BUILD_TYPE" = "release" ]; then
+            cp README.md LICENSE SECURITY.md "$DIR/"
+            chmod 0755 "$OUT"
+            chmod 0644 "${DIR}/README.md" "${DIR}/LICENSE" "${DIR}/SECURITY.md"
+            if [ "$GOOS" = "windows" ]; then
+              TZ=UTC find "$DIR" -exec touch -h -d "@${EPOCH}" {} +
+              LC_ALL=C find "$DIR" -type f | sort | zip -X -@ "dist/${DIR}.zip"
+            else
+              tar --sort=name --mtime="@${EPOCH}" --owner=0 --group=0 --numeric-owner -cf - "$DIR" | gzip -n > "dist/${DIR}.tar.gz"
+            fi
+          fi
+
+          # Smoke-check version output when the target can run on the Linux/amd64 runner.
+          if [ "$GOOS" = "linux" ] && [ "$GOARCH" = "amd64" ]; then
+            "$OUT" version --json
+          fi
+
+          cd dist
+          LC_ALL=C sha256sum ghdrive_* | sort -k2 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manual-build-${{ matrix.goos }}-${{ matrix.goarch }}-${{ inputs.build_type }}
+          path: dist/*
+          if-no-files-found: error
