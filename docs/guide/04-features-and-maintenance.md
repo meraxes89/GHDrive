@@ -148,4 +148,15 @@ Helpful flags when you need them: `--grace`, `--blob-grace`, `--snap-grace`, `--
 
 ---
 
+## Performance & Auto-Tuning
+
+GHDrive automatically tunes itself for your device when you leave transfer flags unset:
+
+- **Device-aware defaults:** Reads your CPU count and available RAM (`/proc/meminfo` on Linux/Android) to choose safe `--workers` (2–8) and `--max-ram-buffer` (4 MiB on tight-RAM devices up to 64 MiB when ≥ 2 GiB is free, keeping full packs in RAM instead of spilling to flash storage).
+- **Parallel pack staging & unified upload pool:** Small files (`< 64 MiB`) are read and BLAKE3-hashed in parallel into deterministic 64 MiB packs while sealed packs and large files (`≥ 64 MiB`) upload concurrently through one shared worker pool.
+- **Multi-TCP bulk transport:** API calls stay multiplexed on HTTP/2 while bulk asset uploads/downloads use dedicated HTTP/1.1 TCP connections with 256 KiB socket buffers so one dropped Wi-Fi packet doesn't stall every worker.
+- **ETag caching on Releases:** `ListVolumes` sends `If-None-Match` and reuses cached pages on `304 Not Modified` to speed up repeated syncs and save API bandwidth.
+
+Explicit `--workers`, `--checkers`, and `--max-ram-buffer` flags always override auto-tuned defaults.
+
 [← 03 — Multi-Device & Restore](03-multi-device-and-restore.md) · Next: **[05 — How It Works →](05-how-it-works.md)**

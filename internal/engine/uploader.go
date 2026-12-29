@@ -210,6 +210,13 @@ func (e *Engine) putEncryptedBlob(ctx context.Context, blobID [32]byte, encBuf *
 	return uploadOutcome{}, storage.ErrVolumeFull
 }
 
+var stageCopyPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 128*1024)
+		return &b
+	},
+}
+
 // stageFileAndHash reads localPath into a bounded TempBuffer, checks open-FD
 // mutation (before/after stat), and returns its keyed BLAKE3-256 hash.
 func (e *Engine) stageFileAndHash(run *RunTempDir, ramLimit int64, sf ScannedFile, hashKey [32]byte) (*TempBuffer, [32]byte, ScannedFile, error) {
@@ -229,9 +236,12 @@ func (e *Engine) stageFileAndHash(run *RunTempDir, ramLimit int64, sf ScannedFil
 		_ = buf.Close()
 		return nil, [32]byte{}, sf, err
 	}
-	if _, err := io.Copy(io.MultiWriter(buf, h), f); err != nil {
+	cpPtr := stageCopyPool.Get().(*[]byte)
+	_, cErr := io.CopyBuffer(io.MultiWriter(buf, h), f, *cpPtr)
+	stageCopyPool.Put(cpPtr)
+	if cErr != nil {
 		_ = buf.Close()
-		return nil, [32]byte{}, sf, err
+		return nil, [32]byte{}, sf, cErr
 	}
 	after, err := f.Stat()
 	if err != nil {
@@ -261,7 +271,12 @@ func (e *Engine) uploadPackGroup(
 	stats *uploadStats,
 	opts PushOptions,
 	emit func(ProgressEvent),
+	uploadSem ...chan struct{},
 ) []TransferError {
+	var sem chan struct{}
+	if len(uploadSem) > 0 {
+		sem = uploadSem[0]
+	}
 	if len(files) == 0 {
 		return nil
 	}
@@ -367,6 +382,15 @@ func (e *Engine) uploadPackGroup(
 				ItemBytesDone:  0,
 				ItemBytesTotal: packLogical,
 			})
+			if sem != nil {
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					_ = encBuf.Close()
+					clearInFlight()
+					return ctx.Err()
+				}
+			}
 			out, perr := e.putEncryptedBlob(ctx, pr.BlobID, encBuf, stats, func(sent, total int64) {
 				var scaled int64
 				if total > 0 {
@@ -393,6 +417,9 @@ func (e *Engine) uploadPackGroup(
 				})
 			})
 			_ = encBuf.Close()
+			if sem != nil {
+				<-sem
+			}
 			if perr != nil {
 				clearInFlight()
 				cl, cw := stats.liveTotals()
@@ -514,18 +541,70 @@ func (e *Engine) uploadPackGroup(
 	}
 
 	const maxPackMetaBytes = 4 * 1024 * 1024
-	for _, sf := range files {
+
+	// Bounded ordered pre-stage/hash pool: reads & BLAKE3-hashes files in parallel
+	// while keeping packer.Add() strictly deterministic in input order.
+	stageWorkers := clampInt(workers, 2, 1, 4)
+	type stageOutcome struct {
+		tb      *TempBuffer
+		sum     [32]byte
+		updated ScannedFile
+		sf      ScannedFile
+		err     error
+	}
+	stageCtx, cancelStage := context.WithCancel(ctx)
+	defer cancelStage()
+	stageResults := make(chan chan stageOutcome, stageWorkers*2)
+	var stageWG sync.WaitGroup
+	stageSem := make(chan struct{}, stageWorkers)
+	stageWG.Add(1)
+	go func() {
+		defer stageWG.Done()
+		defer close(stageResults)
+		var innerWG sync.WaitGroup
+		for _, sf := range files {
+			if stageCtx.Err() != nil {
+				break
+			}
+			resCh := make(chan stageOutcome, 1)
+			select {
+			case stageResults <- resCh:
+			case <-stageCtx.Done():
+				break
+			}
+			select {
+			case stageSem <- struct{}{}:
+			case <-stageCtx.Done():
+				resCh <- stageOutcome{sf: sf, err: stageCtx.Err()}
+				continue
+			}
+			innerWG.Add(1)
+			go func(f ScannedFile, ch chan stageOutcome) {
+				defer innerWG.Done()
+				defer func() { <-stageSem }()
+				tb, sum, updated, serr := e.stageFileAndHash(run, opts.MaxRAMBuffer, f, ek.HashKey)
+				ch <- stageOutcome{tb: tb, sum: sum, updated: updated, sf: f, err: serr}
+			}(sf, resCh)
+		}
+		innerWG.Wait()
+	}()
+
+	for resCh := range stageResults {
+		st := <-resCh
 		if ctx.Err() != nil {
-			errs = append(errs, TransferError{Op: "pack", Path: sf.LogicalPath, Cause: ctx.Err()})
+			if st.tb != nil {
+				_ = st.tb.Close()
+			}
+			addErr(TransferError{Op: "pack", Path: st.sf.LogicalPath, Cause: ctx.Err()})
+			cancelStage()
 			break
 		}
-		// Pre-stage file into TempBuffer to isolate read/mutation errors from the open pack.
-		tb, sum, updated, serr := e.stageFileAndHash(run, opts.MaxRAMBuffer, sf, ek.HashKey)
-		if serr != nil {
+		if st.err != nil {
 			stats.filesFailed.Add(1)
-			errs = append(errs, TransferError{Op: "stage", Path: sf.LogicalPath, Cause: serr})
+			addErr(TransferError{Op: "stage", Path: st.sf.LogicalPath, Cause: st.err})
 			continue
 		}
+		tb, sum, updated := st.tb, st.sum, st.updated
 
 		// Cross-pack file-level dedup (only if all referenced blobs are BlobGCLive).
 		if existing, ok, derr := e.deps.Manifest.Index.LookupLiveEntryByHash(sum); derr == nil && ok && existing.Size == updated.Size {
@@ -559,7 +638,16 @@ func (e *Engine) uploadPackGroup(
 			stats.bytesLogical.Add(updated.Size)
 			stats.filesDone.Add(1)
 			if cerr := committer.add(ctx, commitUnit{ops: []manifest.EventOp{op}, filesDone: 1}); cerr != nil {
-				errs = append(errs, TransferError{Op: "commit", Path: updated.LogicalPath, Cause: cerr})
+				addErr(TransferError{Op: "commit", Path: updated.LogicalPath, Cause: cerr})
+				cancelStage()
+				for rem := range stageResults {
+					if r, ok := <-rem; ok && r.tb != nil {
+						_ = r.tb.Close()
+					}
+				}
+				stageWG.Wait()
+				close(jobCh)
+				wg.Wait()
 				return errs
 			}
 			continue
@@ -568,10 +656,11 @@ func (e *Engine) uploadPackGroup(
 	packAdd:
 		// If tb was closed above during verifyDedup miss, re-stage.
 		if tb.closed {
-			tb, sum, updated, serr = e.stageFileAndHash(run, opts.MaxRAMBuffer, sf, ek.HashKey)
+			var serr error
+			tb, sum, updated, serr = e.stageFileAndHash(run, opts.MaxRAMBuffer, st.sf, ek.HashKey)
 			if serr != nil {
 				stats.filesFailed.Add(1)
-				errs = append(errs, TransferError{Op: "stage", Path: sf.LogicalPath, Cause: serr})
+				addErr(TransferError{Op: "stage", Path: st.sf.LogicalPath, Cause: serr})
 				continue
 			}
 		}
@@ -608,6 +697,14 @@ func (e *Engine) uploadPackGroup(
 	if ferr := flushCurrentPack(); ferr != nil {
 		addErr(TransferError{Op: "pack-flush", Cause: ferr})
 	}
+	cancelStage()
+	// Drain any remaining pre-staged temp buffers so nothing leaks.
+	for resCh := range stageResults {
+		if st, ok := <-resCh; ok && st.tb != nil {
+			_ = st.tb.Close()
+		}
+	}
+	stageWG.Wait()
 	close(jobCh)
 	wg.Wait()
 	return errs

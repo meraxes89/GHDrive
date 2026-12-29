@@ -249,10 +249,15 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 	}
 	defer run.Close()
 
+	devProfile := DetectDeviceProfile()
 	if opts.MaxRAMBuffer <= 0 {
-		opts.MaxRAMBuffer = DefaultMaxRAMBuffer
+		opts.MaxRAMBuffer = devProfile.MaxRAMBuffer
 	}
-	workers := clampInt(opts.UploadWorkers, DefaultUploadWorkers, 1, 16)
+	workers := opts.UploadWorkers
+	if workers <= 0 {
+		workers = devProfile.UploadWorkers
+	}
+	workers = clampInt(workers, devProfile.UploadWorkers, 1, 16)
 	_ = runtime.GOMAXPROCS(0)
 
 	committer := newBatchCommitter(e.deps.Manifest, e.now, opts)
@@ -328,16 +333,24 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 	sortScannedFiles(standaloneFiles, opts.OrderBy)
 	sortScannedFiles(chunkedFiles, opts.OrderBy)
 
-	// 4b. Pack lane (single sequential pre-staged packer keeps pack filling dense & clean).
-	if len(packFiles) > 0 && ctx.Err() == nil && !opts.Budget.Tripped() {
-		for _, te := range e.uploadPackGroup(ctx, run, packFiles, committer, &stats, opts, emit) {
-			addErr(te)
-		}
-	}
-
-	// 4c. Standalone + Chunked lanes via bounded worker pool.
+	// 4b + 4c. Unified concurrent upload pool: run pack lane (<64 MiB) and
+	// standalone/chunked lane (>=64 MiB) concurrently sharing one bounded
+	// semaphore so videos start immediately without waiting for pack tail drain.
 	largeWork := append(standaloneFiles, chunkedFiles...)
 	sortScannedFiles(largeWork, opts.OrderBy)
+	uploadSem := make(chan struct{}, workers)
+	var laneWG sync.WaitGroup
+
+	if len(packFiles) > 0 && ctx.Err() == nil && !opts.Budget.Tripped() {
+		laneWG.Add(1)
+		go func() {
+			defer laneWG.Done()
+			for _, te := range e.uploadPackGroup(ctx, run, packFiles, committer, &stats, opts, emit, uploadSem) {
+				addErr(te)
+			}
+		}()
+	}
+
 	if len(largeWork) > 0 && ctx.Err() == nil && !opts.Budget.Tripped() {
 		ch := make(chan ScannedFile, 1)
 		var wg sync.WaitGroup
@@ -349,21 +362,28 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 					if ctx.Err() != nil {
 						return
 					}
+					select {
+					case uploadSem <- struct{}{}:
+					case <-ctx.Done():
+						return
+					}
 					var uerr error
 					if sf.Size >= e.deps.PackOpts.ChunkSize {
 						uerr = e.uploadChunked(ctx, run, sf, committer, &stats, opts, emit)
 					} else {
 						uerr = e.uploadStandalone(ctx, run, sf, committer, &stats, opts, emit)
 					}
+					<-uploadSem
 					if uerr != nil {
 						stats.filesFailed.Add(1)
 						addErr(TransferError{Op: "upload", Path: sf.LogicalPath, Cause: uerr})
+						cl, cw := stats.liveTotals()
 						emit(ProgressEvent{
 							Time:         e.now(),
 							Phase:        "upload",
 							LogicalPath:  sf.LogicalPath,
-							BytesDone:    stats.bytesLogical.Load(),
-							BytesWire:    stats.bytesWire.Load(),
+							BytesDone:    cl,
+							BytesWire:    cw,
 							BytesDeduped: stats.bytesSavedDedup.Load(),
 							FilesDone:    int(stats.filesDone.Load()),
 							ItemID:       sf.LogicalPath,
@@ -402,6 +422,7 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 		close(ch)
 		wg.Wait()
 	}
+	laneWG.Wait()
 
 	// 5. Final flush (grace context on first Ctrl+C; aborted by ShutdownCtx if provided).
 	flushCtx := ctx

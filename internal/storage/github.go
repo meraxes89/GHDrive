@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,7 +28,15 @@ const (
 	maxAssetPages       = 20
 	maxReleasePages     = 1000
 	drainErrorLimitByte = 32 * 1024
+	bulkSocketBufBytes  = 256 * 1024
+	maxETagCacheEntries = 64
 )
+
+type etagPageEntry struct {
+	etag     string
+	nextURL  string
+	releases []ghRelease
+}
 
 // GitHubOptions configures GitHubReleaseStore. Zero values use safe defaults.
 type GitHubOptions struct {
@@ -54,11 +64,16 @@ type GitHubReleaseStore struct {
 	uploadBase string
 	apiOrigin  string // scheme://host
 
-	apiClient *http.Client
-	cdnClient *http.Client
-	pacer     *pacer
-	cache     *metadataCache
-	sf        *singleflight
+	apiClient    *http.Client
+	uploadClient *http.Client // Multi-TCP HTTP/1.1 client for bulk asset PUTs (avoids H2 head-of-line blocking)
+	cdnClient    *http.Client
+	pacer        *pacer
+	cache        *metadataCache
+	sf           *singleflight
+
+	etagMu    sync.Mutex
+	etagPages map[string]etagPageEntry
+	etagHits  atomic.Int64
 
 	maxRetries       int
 	starterZombieTTL time.Duration
@@ -101,7 +116,7 @@ func NewGitHubReleaseStore(cfg config.Config, opts GitHubOptions) (*GitHubReleas
 		logger = slog.New(slog.DiscardHandler)
 	}
 	logger = logger.With("component", "storage")
-	newTransport := func() *http.Transport {
+	newAPITransport := func() *http.Transport {
 		tr := &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           netx.NewDialer(15*time.Second, 30*time.Second).DialContext,
@@ -116,18 +131,45 @@ func NewGitHubReleaseStore(cfg config.Config, opts GitHubOptions) (*GitHubReleas
 		netx.ConfigureTransport(tr)
 		return tr
 	}
+	// Bulk data transport disables HTTP/2 multiplexing so each concurrent worker
+	// gets its own TCP congestion window on lossy Wi-Fi/mobile networks.
+	newBulkTransport := func() *http.Transport {
+		tr := &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           netx.NewDialer(15*time.Second, 30*time.Second).DialContext,
+			ForceAttemptHTTP2:     false,
+			TLSNextProto:          make(map[string]func(string, *tls.Conn) http.RoundTripper),
+			MaxIdleConns:          maxConn * 2,
+			MaxIdleConnsPerHost:   maxConn,
+			WriteBufferSize:       bulkSocketBufBytes,
+			ReadBufferSize:        bulkSocketBufBytes,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   15 * time.Second,
+			ExpectContinueTimeout: 5 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+		}
+		netx.ConfigureTransport(tr)
+		return tr
+	}
 
 	// Control plane never follows redirects automatically (prevents token leakage
 	// and decouples API rate limits/timeouts from CDN data transfers).
 	apiClient := &http.Client{
-		Transport: newTransport(),
+		Transport: newAPITransport(),
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	// Bulk upload plane also blocks redirects while using dedicated multi-TCP HTTP/1.1 connections.
+	uploadClient := &http.Client{
+		Transport: newBulkTransport(),
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 	// Data plane has zero access to config.Secret and no blanket Client.Timeout.
 	cdnClient := &http.Client{
-		Transport: newTransport(),
+		Transport: newBulkTransport(),
 	}
 
 	maxRetries := opts.MaxRetries
@@ -164,10 +206,12 @@ func NewGitHubReleaseStore(cfg config.Config, opts GitHubOptions) (*GitHubReleas
 		uploadBase:       uploadBase,
 		apiOrigin:        strings.ToLower(apiURL.Scheme) + "://" + strings.ToLower(apiURL.Host),
 		apiClient:        apiClient,
+		uploadClient:     uploadClient,
 		cdnClient:        cdnClient,
 		pacer:            p,
 		cache:            newMetadataCache(opts.MaxCachedVolumes, opts.MaxCachedAssets, clk.Now),
 		sf:               newSingleflight(),
+		etagPages:        make(map[string]etagPageEntry),
 		maxRetries:       maxRetries,
 		starterZombieTTL: zombieTTL,
 		apiTimeout:       apiTimeout,
@@ -293,16 +337,44 @@ func (s *GitHubReleaseStore) ListVolumes(ctx context.Context, prefix string) ([]
 		if err := s.validateSameAPIOrigin(nextURL); err != nil {
 			return nil, err
 		}
-		resp, body, err := s.doAPI(ctx, laneRead, http.MethodGet, nextURL, nil, "application/vnd.github+json")
+		var extra map[string]string
+		s.etagMu.Lock()
+		cached, hasCached := s.etagPages[nextURL]
+		s.etagMu.Unlock()
+		if hasCached && cached.etag != "" {
+			extra = map[string]string{"If-None-Match": cached.etag}
+		}
+
+		resp, body, err := s.doAPIWithHeaders(ctx, laneRead, http.MethodGet, nextURL, nil, "application/vnd.github+json", extra)
 		if err != nil {
 			return nil, err
 		}
-		if resp.StatusCode != http.StatusOK {
-			return nil, mapHTTPStatus(resp.StatusCode, body)
-		}
 		var releases []ghRelease
-		if err := json.Unmarshal(body, &releases); err != nil {
-			return nil, fmt.Errorf("decode releases: %w", err)
+		var linkNext string
+		if resp.StatusCode == http.StatusNotModified && hasCached {
+			s.etagHits.Add(1)
+			releases = cached.releases
+			linkNext = cached.nextURL
+		} else {
+			if resp.StatusCode != http.StatusOK {
+				return nil, mapHTTPStatus(resp.StatusCode, body)
+			}
+			if err := json.Unmarshal(body, &releases); err != nil {
+				return nil, fmt.Errorf("decode releases: %w", err)
+			}
+			linkNext = parseNextLink(resp.Header.Get("Link"))
+			if etag := resp.Header.Get("ETag"); etag != "" {
+				s.etagMu.Lock()
+				if len(s.etagPages) >= maxETagCacheEntries {
+					clear(s.etagPages)
+				}
+				s.etagPages[nextURL] = etagPageEntry{
+					etag:     etag,
+					nextURL:  linkNext,
+					releases: releases,
+				}
+				s.etagMu.Unlock()
+			}
 		}
 		for _, rel := range releases {
 			if _, dup := seenID[rel.ID]; dup {
@@ -315,7 +387,7 @@ func (s *GitHubReleaseStore) ListVolumes(ctx context.Context, prefix string) ([]
 				out = append(out, vi)
 			}
 		}
-		nextURL = parseNextLink(resp.Header.Get("Link"))
+		nextURL = linkNext
 		if nextURL != "" && page == maxReleasePages-1 {
 			return nil, fmt.Errorf("releases pagination exceeded max page cap (%d)", maxReleasePages)
 		}
@@ -471,7 +543,7 @@ func (s *GitHubReleaseStore) Put(ctx context.Context, volumeTag, name string, bo
 		req.Header.Set("Content-Type", contentType)
 
 		s.apiCalls.Add(1)
-		resp, err := s.apiClient.Do(req)
+		resp, err := s.uploadClient.Do(req)
 		if err != nil {
 			lastErr = err
 			wait := s.pacer.OnError(isCanary)
@@ -991,6 +1063,17 @@ func (s *GitHubReleaseStore) doAPI(
 	payload []byte,
 	accept string,
 ) (*http.Response, []byte, error) {
+	return s.doAPIWithHeaders(ctx, l, method, endpoint, payload, accept, nil)
+}
+
+func (s *GitHubReleaseStore) doAPIWithHeaders(
+	ctx context.Context,
+	l lane,
+	method, endpoint string,
+	payload []byte,
+	accept string,
+	extraHeaders map[string]string,
+) (*http.Response, []byte, error) {
 	var lastErr error
 	for attempt := 0; attempt <= s.maxRetries; attempt++ {
 		if attempt > 0 {
@@ -1017,6 +1100,9 @@ func (s *GitHubReleaseStore) doAPI(
 		req.Header.Set("Authorization", "Bearer "+s.token.Expose())
 		req.Header.Set("Accept", accept)
 		req.Header.Set("X-GitHub-Api-Version", githubAPIVersion)
+		for hk, hv := range extraHeaders {
+			req.Header.Set(hk, hv)
+		}
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
