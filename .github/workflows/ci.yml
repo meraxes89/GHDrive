@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions: {}
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Format check
+        run: test -z "$(gofmt -l .)"
+      - name: Verify modules
+        run: |
+          go mod verify
+          go mod tidy -diff
+      - name: Vet
+        run: go vet ./...
+      - name: Race tests (CGO=1)
+        run: CGO_ENABLED=1 go test -race -timeout=5m -count=1 ./...
+      - name: Pure-Go tests (CGO=0)
+        run: CGO_ENABLED=0 go test -timeout=5m -count=1 ./...
+      - name: Compile live smoke test
+        run: go test -tags=live -c -o /dev/null ./test/smoke/...
+      - name: Verify ldflags injection
+        run: |
+          MOD="$(go list -m)"
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+            -ldflags "-s -w -X ${MOD}/internal/cli.buildVersion=v0.0.0-ci -X ${MOD}/internal/cli.buildCommit=${GITHUB_SHA} -X ${MOD}/internal/cli.buildDate=2026-01-01T00:00:00Z" \
+            -o /tmp/ghdrive ./cmd/ghdrive
+          /tmp/ghdrive version --json | grep -q '"version": "v0.0.0-ci"'
+
+  os-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Cross-OS pure-Go tests
+        run: CGO_ENABLED=0 go test -timeout=5m -count=1 ./internal/config/... ./internal/storage/... ./internal/manifest/... ./internal/engine/... ./internal/cli/...
+
+  cross-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: android, goarch: arm64 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+        run: |
+          OUT="/tmp/ghdrive_${{ matrix.goos }}_${{ matrix.goarch }}"
+          if [ "${{ matrix.goos }}" = "windows" ]; then OUT="${OUT}.exe"; fi
+          CGO_ENABLED=0 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
+            go build -trimpath -buildvcs=false -o "$OUT" ./cmd/ghdrive
+          go version -m "$OUT" | grep -q 'CGO_ENABLED=0'
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run pinned govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...

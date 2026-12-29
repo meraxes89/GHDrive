@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+
+permissions: {}
+
+concurrency:
+  group: "release-${{ github.ref }}"
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  validate-tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      module: ${{ steps.meta.outputs.module }}
+      commit: ${{ steps.meta.outputs.commit }}
+      source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
+      build_date: ${{ steps.meta.outputs.build_date }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+      - id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          echo "$TAG" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+          PRERELEASE="false"
+          case "$TAG" in *-*) PRERELEASE="true" ;; esac
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "module=$(go list -m)" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "source_date_epoch=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: validate-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: test -z "$(gofmt -l .)"
+      - run: go mod verify
+      - run: go vet ./...
+      - run: CGO_ENABLED=1 go test -race -timeout=5m -count=1 ./...
+      - run: CGO_ENABLED=0 go test -timeout=5m -count=1 ./...
+      - run: go test -tags=live -c -o /dev/null ./test/smoke/...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+  build:
+    needs: [validate-tag, verify]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: android, goarch: arm64 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build reproducible archive
+        env:
+          TAG: ${{ needs.validate-tag.outputs.tag }}
+          MOD: ${{ needs.validate-tag.outputs.module }}
+          COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          EPOCH: ${{ needs.validate-tag.outputs.source_date_epoch }}
+          BUILD_DATE: ${{ needs.validate-tag.outputs.build_date }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p dist
+          DIR="ghdrive_${TAG}_${GOOS}_${GOARCH}"
+          mkdir -p "$DIR"
+          BIN="${DIR}/ghdrive"
+          if [ "$GOOS" = "windows" ]; then BIN="${BIN}.exe"; fi
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+            -ldflags "-s -w -X ${MOD}/internal/cli.buildVersion=${TAG} -X ${MOD}/internal/cli.buildCommit=${COMMIT} -X ${MOD}/internal/cli.buildDate=${BUILD_DATE}" \
+            -o "$BIN" ./cmd/ghdrive
+          go version -m "$BIN" | grep -q 'CGO_ENABLED=0'
+          cp README.md LICENSE SECURITY.md "$DIR/"
+          chmod 0755 "$BIN"
+          chmod 0644 "${DIR}/README.md" "${DIR}/LICENSE" "${DIR}/SECURITY.md"
+          if [ "$GOOS" = "windows" ]; then
+            TZ=UTC find "$DIR" -exec touch -h -d "@${EPOCH}" {} +
+            LC_ALL=C find "$DIR" -type f | sort | zip -X -@ "dist/${DIR}.zip"
+          else
+            tar --sort=name --mtime="@${EPOCH}" --owner=0 --group=0 --numeric-owner -cf - "$DIR" | gzip -n > "dist/${DIR}.tar.gz"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  publish:
+    needs: [validate-tag, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate and verify SHA256SUMS.txt
+        run: |
+          cd dist
+          LC_ALL=C sha256sum ghdrive_* | sort -k2 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@c074443f1aee8d4b63ca9476592381619d836028 # v2.2.3
+        with:
+          subject-path: "dist/ghdrive_*"
+      - uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.2.2
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          prerelease: ${{ needs.validate-tag.outputs.prerelease }}
