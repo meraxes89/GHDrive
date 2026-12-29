@@ -36,6 +36,8 @@ type GitHubOptions struct {
 	IdleTimeout      time.Duration
 	MaxCachedVolumes int
 	MaxCachedAssets  int
+	TPSLimit         float64 // Proactive API transactions/sec (0 = unlimited)
+	TPSLimitBurst    int     // Burst tokens for TPSLimit (default 1, clamped [1, 100])
 	Clock            clock
 	AllowInsecureCDN bool // For httptest non-loopback mocks only.
 	Logger           *slog.Logger
@@ -150,6 +152,11 @@ func NewGitHubReleaseStore(cfg config.Config, opts GitHubOptions) (*GitHubReleas
 		clk = realClock{}
 	}
 
+	p := newPacer(clk)
+	if opts.TPSLimit > 0 {
+		p.setTPSLimit(opts.TPSLimit, opts.TPSLimitBurst)
+	}
+
 	return &GitHubReleaseStore{
 		owner:            cfg.Owner,
 		repo:             cfg.RepoName,
@@ -159,7 +166,7 @@ func NewGitHubReleaseStore(cfg config.Config, opts GitHubOptions) (*GitHubReleas
 		apiOrigin:        strings.ToLower(apiURL.Scheme) + "://" + strings.ToLower(apiURL.Host),
 		apiClient:        apiClient,
 		cdnClient:        cdnClient,
-		pacer:            newPacer(clk),
+		pacer:            p,
 		cache:            newMetadataCache(opts.MaxCachedVolumes, opts.MaxCachedAssets, clk.Now),
 		sf:               newSingleflight(),
 		maxRetries:       maxRetries,

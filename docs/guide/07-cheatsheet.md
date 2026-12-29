@@ -95,6 +95,11 @@ ghdrive --env /path/to/.env.local status     # Use a custom config file
 ghdrive setup                                # Interactive setup wizard / lifecycle menu
 ghdrive setup --show                         # Redacted summary of active config
 ghdrive setup --rotate-token                 # Verify and update GHDRIVE_TOKEN only
+ghdrive du [prefix]                          # Offline space usage, top files & dedup savings
+ghdrive --bwlimit 5MiB push ./docs docs      # Cap speed (or --bwlimit 10MiB:2MiB up:down)
+ghdrive --tpslimit 5 sync                    # Smooth GitHub API transactions/sec
+ghdrive push ./docs docs --max-transfer 2GiB --cutoff-mode soft   # Stop cleanly at quota (exit 6)
+ghdrive push ./docs docs --order-by size,asc # Upload smallest files first
 ghdrive -P push ./docs docs                  # Force live progress bar (hotkeys: p/v/d/?/q)
 ghdrive --stats-one-line push ./docs docs    # Compact single-line TTY progress
 ghdrive --stats 30s push ./docs docs         # Non-TTY periodic progress every 30s (0 = milestones)

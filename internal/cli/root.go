@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/meraxes89/GHDrive/internal/bwlimit"
+	"github.com/meraxes89/GHDrive/internal/config"
 	"github.com/meraxes89/GHDrive/internal/logx"
 	"github.com/meraxes89/GHDrive/internal/progress"
 	"github.com/spf13/cobra"
@@ -39,6 +41,10 @@ type globalFlags struct {
 	statsInterval     time.Duration
 	statsOneLine      bool
 	noInteractive     bool
+	bwLimitSpec       string
+	bwLimiter         *bwlimit.DualLimiter
+	tpsLimit          float64
+	tpsLimitBurst     int
 	dryRun            bool
 	yes               bool
 }
@@ -77,6 +83,27 @@ func (rc *rootContext) initLogging(cmd *cobra.Command) error {
 	}
 	if gf.statsInterval < 0 {
 		return usageErr("--stats must be >= 0 (got %s)", gf.statsInterval)
+	}
+	bwSpec := gf.bwLimitSpec
+	if bwSpec == "" {
+		bwSpec = os.Getenv("GHDRIVE_BWLIMIT")
+	}
+	if bwSpec != "" {
+		up, down, err := bwlimit.ParseSpec(bwSpec, config.ParseSize)
+		if err != nil {
+			return usageErr("invalid --bwlimit %q: %v", bwSpec, err)
+		}
+		dl, err := bwlimit.NewDualLimiter(up, down, nil)
+		if err != nil {
+			return usageErr("%v", err)
+		}
+		gf.bwLimiter = dl
+	}
+	if gf.tpsLimit < 0 {
+		return usageErr("--tpslimit must be >= 0 (got %v)", gf.tpsLimit)
+	}
+	if gf.tpsLimitBurst < 1 || gf.tpsLimitBurst > 100 {
+		return usageErr("--tpslimit-burst must be in [1, 100] (got %d)", gf.tpsLimitBurst)
 	}
 
 	// Resolve primary level (CLI > GHDRIVE_LOG_LEVEL > NOTICE default).
@@ -191,6 +218,7 @@ func Execute(args []string, streams IOStreams) int {
 		logFileMaxBackups: logx.DefaultLogFileMaxBackups,
 		progressInterval:  progress.DefaultInterval,
 		statsInterval:     progress.DefaultPlainInterval,
+		tpsLimitBurst:     1,
 	}
 	primaryCtx, shutdownCtx, sigCtrl, cleanup := signalContexts(streams, false)
 	defer cleanup()
@@ -269,6 +297,9 @@ func newRootCommand(rc *rootContext) *cobra.Command {
 	pf.DurationVar(&gf.statsInterval, "stats", progress.DefaultPlainInterval, "Periodic stats log interval on non-TTY (0 = milestones only)")
 	pf.BoolVar(&gf.statsOneLine, "stats-one-line", false, "Start TTY progress in compact single-line mode")
 	pf.BoolVar(&gf.noInteractive, "no-interactive", false, "Disable TTY interactive hotkeys")
+	pf.StringVar(&gf.bwLimitSpec, "bwlimit", "", "Bandwidth limit (<rate> or <up>:<down>, e.g. 5MiB or 10MiB:2MiB)")
+	pf.Float64Var(&gf.tpsLimit, "tpslimit", 0, "Max GitHub API transactions/sec (0 = unlimited)")
+	pf.IntVar(&gf.tpsLimitBurst, "tpslimit-burst", 1, "Burst tokens for --tpslimit (1..100)")
 	pf.BoolVarP(&gf.dryRun, "dry-run", "n", false, "Preview side effects without mutating state")
 	pf.BoolVarP(&gf.yes, "yes", "y", false, "Skip interactive confirmation prompts (does not imply --execute)")
 
@@ -283,6 +314,7 @@ func newRootCommand(rc *rootContext) *cobra.Command {
 		newPushCmd(rc),
 		newPullCmd(rc),
 		newLsCmd(rc),
+		newDuCmd(rc),
 		newTreeCmd(rc),
 		newFindCmd(rc),
 		newStatCmd(rc),

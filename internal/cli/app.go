@@ -186,12 +186,19 @@ func (rc *rootContext) buildApp(ctx context.Context, prof appProfile) (*App, err
 			app.Store = st
 		} else {
 			gh, err := storage.NewGitHubReleaseStore(cfg, storage.GitHubOptions{
-				Logger: rc.logger,
+				Logger:        rc.logger,
+				TPSLimit:      gf.tpsLimit,
+				TPSLimitBurst: gf.tpsLimitBurst,
 			})
 			if err != nil {
 				return nil, err
 			}
 			app.Store = gh
+		}
+		if gf.bwLimiter != nil {
+			app.Store = storage.NewMeteredStore(app.Store, storage.MeterOptions{
+				BW: gf.bwLimiter,
+			})
 		}
 	}
 

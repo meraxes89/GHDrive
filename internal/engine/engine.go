@@ -283,8 +283,13 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 		}
 	}
 
+	// Apply deterministic --order-by to Push lanes (preserves pack density).
+	sortScannedFiles(packFiles, opts.OrderBy)
+	sortScannedFiles(standaloneFiles, opts.OrderBy)
+	sortScannedFiles(chunkedFiles, opts.OrderBy)
+
 	// 4b. Pack lane (single sequential pre-staged packer keeps pack filling dense & clean).
-	if len(packFiles) > 0 && ctx.Err() == nil {
+	if len(packFiles) > 0 && ctx.Err() == nil && !opts.Budget.Tripped() {
 		for _, te := range e.uploadPackGroup(ctx, run, packFiles, committer, &stats, opts, emit) {
 			addErr(te)
 		}
@@ -292,7 +297,8 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 
 	// 4c. Standalone + Chunked lanes via bounded worker pool.
 	largeWork := append(standaloneFiles, chunkedFiles...)
-	if len(largeWork) > 0 && ctx.Err() == nil {
+	sortScannedFiles(largeWork, opts.OrderBy)
+	if len(largeWork) > 0 && ctx.Err() == nil && !opts.Budget.Tripped() {
 		ch := make(chan ScannedFile, 1)
 		var wg sync.WaitGroup
 		for i := 0; i < workers; i++ {
@@ -333,6 +339,20 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 			if err := pauseIfNeeded(ctx, opts.PauseWait); err != nil {
 				break dispatch
 			}
+			if opts.Budget.Tripped() {
+				break dispatch
+			}
+			if opts.Budget != nil {
+				if opts.Budget.Mode() == CutoffCautious {
+					resv, ok := opts.Budget.TryReserve(sf.Size)
+					if !ok {
+						opts.Budget.MarkSkippedOversize()
+						e.deps.Logger.Warn("skipping file exceeding remaining cautious --max-transfer budget", "path", sf.LogicalPath, "size", sf.Size)
+						continue
+					}
+					resv.Release()
+				}
+			}
 			select {
 			case ch <- sf:
 			case <-ctx.Done():
@@ -368,6 +388,9 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 		switch {
 		case deleteErr != nil:
 			finalErr = deleteErr
+		case opts.Budget.Tripped():
+			finalErr = ErrMaxTransferReached
+			res.Warnings = append(res.Warnings, "DeleteRemote aborted because --max-transfer was reached")
 		case len(res.Errors) > 0:
 			finalErr = fmt.Errorf("%w: upload errors occurred; refusing to delete remote files", ErrDeleteAborted)
 		case ctx.Err() != nil:
@@ -398,6 +421,13 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 	res.BytesSavedDedup = stats.bytesSavedDedup.Load()
 	res.EventsCommitted = evCount
 	res.Duration = e.now().Sub(start)
+	if opts.Budget.Tripped() {
+		res.LimitReached = true
+		res.FilesSkippedLimit = opts.Budget.SkippedOversize()
+		if finalErr == nil && ctx.Err() == nil {
+			finalErr = ErrMaxTransferReached
+		}
+	}
 
 	emit(ProgressEvent{
 		Time:         e.now(),
@@ -633,6 +663,9 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 	if err != nil {
 		return res, err
 	}
+	// Apply deterministic --order-by after buildPullPlan to preserve frame coalescing.
+	sortBlobPlans(plan.BlobPlans, opts.OrderBy)
+	sortPullTargets(plan.ChunkedFiles, opts.OrderBy)
 	for _, bp := range plan.BlobPlans {
 		if bp.Warning != "" {
 			res.Warnings = append(res.Warnings, bp.Warning)
@@ -716,6 +749,9 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 			if err := pauseIfNeeded(ctx, opts.PauseWait); err != nil {
 				break dispatchBP
 			}
+			if opts.Budget.Tripped() {
+				break dispatchBP
+			}
 			select {
 			case ch <- bp:
 			case <-ctx.Done():
@@ -729,6 +765,9 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 	// 3. Multi-chunk files with .ghdrive-part resume.
 	for _, t := range plan.ChunkedFiles {
 		if err := pauseIfNeeded(ctx, opts.PauseWait); err != nil {
+			break
+		}
+		if opts.Budget.Tripped() {
 			break
 		}
 		if ctx.Err() != nil {
@@ -754,6 +793,10 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 	res.BytesLogical = stats.bytesLogical.Load()
 	res.BytesWire = stats.bytesWire.Load()
 	res.Duration = e.now().Sub(start)
+	if opts.Budget.Tripped() {
+		res.LimitReached = true
+		res.FilesSkippedLimit = opts.Budget.SkippedOversize()
+	}
 
 	emit(ProgressEvent{
 		Time:        e.now(),
@@ -764,6 +807,9 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 		FilesTotal:  res.FilesPlanned,
 		ErrorsCount: len(res.Errors),
 	})
+	if opts.Budget.Tripped() && ctx.Err() == nil {
+		return res, ErrMaxTransferReached
+	}
 	if ctx.Err() != nil {
 		return res, ctx.Err()
 	}

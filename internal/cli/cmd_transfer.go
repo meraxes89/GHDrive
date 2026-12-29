@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -12,13 +13,23 @@ import (
 func newPushCmd(rc *rootContext) *cobra.Command {
 	var opts engine.PushOptions
 	var rules []engine.FilterRule
-	var commitBytes, maxRAM, maxStaging int64
+	var commitBytes, maxRAM, maxStaging, maxTransfer int64
+	var cutoffStr, orderStr string
 
 	cmd := &cobra.Command{
 		Use:   "push <local-path> [remote-prefix]",
 		Short: "Encrypt and upload local files to GHDrive",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			mode, err := engine.ParseCutoffMode(cutoffStr)
+			if err != nil {
+				return usageErr("%v", err)
+			}
+			order, err := engine.ParseOrderBy(orderStr)
+			if err != nil {
+				return usageErr("%v", err)
+			}
+			opts.OrderBy = order
 			opts.LocalRoot = args[0]
 			if len(args) == 2 {
 				opts.RemotePrefix = normalizeCLIRemoteRoot(args[1])
@@ -41,7 +52,15 @@ func newPushCmd(rc *rootContext) *cobra.Command {
 				opts.OnProgress = ph.OnProgress
 				opts.PauseWait = ph.pause.Wait
 
-				res, err := app.Engine.Push(cmd.Context(), opts)
+				runCtx := cmd.Context()
+				if maxTransfer > 0 {
+					var cancel context.CancelFunc
+					runCtx, cancel = context.WithCancel(cmd.Context())
+					defer cancel()
+					opts.Budget = engine.NewTransferBudget(maxTransfer, mode, cancel)
+				}
+
+				res, err := app.Engine.Push(runCtx, opts)
 				ph.Close()
 				if err == nil && !opts.DryRun {
 					_ = app.Index.SetState("last_synced_at", time.Now().UTC().Format(time.RFC3339))
@@ -100,6 +119,9 @@ func newPushCmd(rc *rootContext) *cobra.Command {
 	f.DurationVar(&opts.CommitEveryTime, "commit-every-time", engine.DefaultCommitEveryTime, "Commit checkpoint interval")
 	f.Var(&byteSizeValue{target: &maxRAM}, "max-ram-buffer", "RAM limit per encrypted staging buffer")
 	f.Var(&byteSizeValue{target: &maxStaging}, "max-staging-disk", "Maximum total staging disk bytes")
+	f.Var(&byteSizeValue{target: &maxTransfer}, "max-transfer", "Stop cleanly after transferring N bytes (e.g. 2GiB)")
+	f.StringVar(&cutoffStr, "cutoff-mode", "soft", "Quota cutoff mode: soft, hard, or cautious")
+	f.StringVar(&orderStr, "order-by", "name,asc", "Transfer order: name|size|modtime[,asc|desc]")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "include"}, "include", "Include glob pattern (ordered)")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "exclude"}, "exclude", "Exclude glob pattern (ordered)")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "filter"}, "filter", "Ordered filter rule ('+ <glob>' or '- <glob>')")
@@ -111,13 +133,23 @@ func newPullCmd(rc *rootContext) *cobra.Command {
 	var rules []engine.FilterRule
 	var noOverwrite bool
 	var noSync bool
-	var mergeGap int64
+	var mergeGap, maxTransfer int64
+	var cutoffStr, orderStr string
 
 	cmd := &cobra.Command{
 		Use:   "pull <remote-prefix> <local-dir>",
 		Short: "Download, verify, and decrypt files from GHDrive (use \"\" or . for root)",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			mode, err := engine.ParseCutoffMode(cutoffStr)
+			if err != nil {
+				return usageErr("%v", err)
+			}
+			order, err := engine.ParseOrderBy(orderStr)
+			if err != nil {
+				return usageErr("%v", err)
+			}
+			opts.OrderBy = order
 			opts.RemotePrefix = normalizeCLIRemoteRoot(args[0])
 			opts.LocalRoot = args[1]
 			opts.DryRun = rc.gf.dryRun
@@ -135,7 +167,15 @@ func newPullCmd(rc *rootContext) *cobra.Command {
 				opts.OnProgress = ph.OnProgress
 				opts.PauseWait = ph.pause.Wait
 
-				res, err := app.Engine.Pull(cmd.Context(), opts)
+				runCtx := cmd.Context()
+				if maxTransfer > 0 {
+					var cancel context.CancelFunc
+					runCtx, cancel = context.WithCancel(cmd.Context())
+					defer cancel()
+					opts.Budget = engine.NewTransferBudget(maxTransfer, mode, cancel)
+				}
+
+				res, err := app.Engine.Pull(runCtx, opts)
 				ph.Close()
 				if err == nil && !noSync {
 					_ = app.Index.SetState("last_synced_at", time.Now().UTC().Format(time.RFC3339))
@@ -187,6 +227,9 @@ func newPullCmd(rc *rootContext) *cobra.Command {
 	f.IntVar(&opts.MaxRangeRequests, "max-range-requests", engine.DefaultMaxRangeRequests, "Max merged HTTP Range requests per blob")
 	f.Var(&byteSizeValue{target: &mergeGap}, "range-merge-gap", "Max gap to merge adjacent frame ranges")
 	f.IntVar(&opts.MaxOpenWriters, "max-open-writers", engine.DefaultMaxOpenWriters, "Max concurrent open temp writers per pack")
+	f.Var(&byteSizeValue{target: &maxTransfer}, "max-transfer", "Stop cleanly after transferring N bytes (e.g. 2GiB)")
+	f.StringVar(&cutoffStr, "cutoff-mode", "soft", "Quota cutoff mode: soft, hard, or cautious")
+	f.StringVar(&orderStr, "order-by", "name,asc", "Transfer order: name|size|modtime[,asc|desc]")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "include"}, "include", "Include glob pattern (ordered)")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "exclude"}, "exclude", "Exclude glob pattern (ordered)")
 	f.Var(&orderedFilterValue{rules: &rules, mode: "filter"}, "filter", "Ordered filter rule ('+ <glob>' or '- <glob>')")

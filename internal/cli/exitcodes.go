@@ -21,6 +21,7 @@ const (
 	ExitConflictBlocked = 3
 	ExitIntegrity       = 4
 	ExitNotFound        = 5
+	ExitLimitReached    = 6
 	ExitInterrupted     = 130
 )
 
@@ -64,6 +65,10 @@ func classifyError(err error) (code int, kind string, retryable bool) {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return ExitInterrupted, "interrupted", false
+
+	// Exit 6 — clean transfer quota cutoff (resumable).
+	case errors.Is(err, engine.ErrMaxTransferReached):
+		return ExitLimitReached, "limit_reached", true
 
 	// Exit 5 — not found.
 	case errors.Is(err, storage.ErrNotFound):

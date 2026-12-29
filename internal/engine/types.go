@@ -90,6 +90,8 @@ type PushOptions struct {
 	ShutdownCtx            context.Context
 	OnProgress             func(ProgressEvent)
 	PauseWait              func(context.Context) error
+	OrderBy                OrderBy
+	Budget                 *TransferBudget
 }
 
 func (o *PushOptions) syncFirst() bool {
@@ -124,6 +126,8 @@ type PullOptions struct {
 	MaxOpenWriters     int
 	OnProgress         func(ProgressEvent)
 	PauseWait          func(context.Context) error
+	OrderBy            OrderBy
+	Budget             *TransferBudget
 }
 
 func (o *PullOptions) syncFirst() bool {
@@ -175,6 +179,8 @@ type TransferResult struct {
 	BytesHashed          int64
 	PartChunksResumed    int
 	EffectiveMtimeWindow time.Duration
+	LimitReached         bool `json:"limit_reached,omitempty"`
+	FilesSkippedLimit    int  `json:"files_skipped_limit,omitempty"`
 	FilesDone            int
 	FilesDeleted         int
 	FilesFailed          int

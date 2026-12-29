@@ -44,6 +44,7 @@ If you write scripts or just see a number after a failure:
 | **`3`** | **Safety gate stopped you** (case collision on Windows, blocked delete, outbox conflict, symlink escape, GC blocked). Read the message before retrying. |
 | **`4`** | **Integrity problem** (wrong passphrase/corrupt data, checksum mismatch, `fsck` found a critical issue). |
 | **`5`** | File or folder not found in the vault. |
+| **`6`** | Cleanly stopped at your `--max-transfer` quota — safe to resume on the next run. |
 | **`130`** | You stopped it with `Ctrl+C`. |
 
 ---

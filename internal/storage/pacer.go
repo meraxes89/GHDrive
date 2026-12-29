@@ -69,6 +69,29 @@ type pacer struct {
 	primaryReset     time.Time
 	hasPrimary       bool
 	rateLimitWaits   atomic.Int64
+
+	// Gate 0: proactive transactions-per-second token bucket (--tpslimit).
+	tpsLimit  float64
+	tpsBurst  int
+	tpsTokens float64
+	tpsLast   time.Time
+}
+
+func (p *pacer) setTPSLimit(limit float64, burst int) {
+	if limit <= 0 {
+		return
+	}
+	if burst < 1 {
+		burst = 1
+	} else if burst > 100 {
+		burst = 100
+	}
+	p.mu.Lock()
+	p.tpsLimit = limit
+	p.tpsBurst = burst
+	p.tpsTokens = float64(burst)
+	p.tpsLast = p.clock.Now()
+	p.mu.Unlock()
 }
 
 func newPacer(clk clock) *pacer {
@@ -95,6 +118,32 @@ func (p *pacer) Acquire(ctx context.Context, l lane) (bool, error) {
 
 		p.mu.Lock()
 		now := p.clock.Now()
+
+		// 0. Proactive TPS token bucket (--tpslimit).
+		if p.tpsLimit > 0 {
+			if p.tpsLast.IsZero() {
+				p.tpsLast = now
+			} else if dt := now.Sub(p.tpsLast).Seconds(); dt > 0 {
+				p.tpsLast = now
+				p.tpsTokens += dt * p.tpsLimit
+				if p.tpsTokens > float64(p.tpsBurst) {
+					p.tpsTokens = float64(p.tpsBurst)
+				}
+			}
+			if p.tpsTokens < 1.0 {
+				deficit := 1.0 - p.tpsTokens
+				tpsWait := time.Duration((deficit / p.tpsLimit) * float64(time.Second))
+				if tpsWait < time.Millisecond {
+					tpsWait = time.Millisecond
+				}
+				p.mu.Unlock()
+				if err := p.clock.Sleep(ctx, tpsWait); err != nil {
+					return false, err
+				}
+				continue
+			}
+			p.tpsTokens -= 1.0
+		}
 
 		// 1. Global cooldown gate.
 		if now.Before(p.blockedUntil) {
