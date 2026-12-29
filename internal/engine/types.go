@@ -64,7 +64,9 @@ type PushOptions struct {
 	CreateEmptyDirs        bool
 	ChecksumDiff           bool
 	SizeOnly               bool
+	NoHashFallback         bool
 	MtimeTolerance         time.Duration
+	Checkers               int
 	VerifyDedup            bool
 	RecoverOutbox          bool // Replace un-uploaded retired outbox seq with OpNoop
 	DeleteRemote           bool
@@ -105,7 +107,11 @@ type PullOptions struct {
 	SyncFirst          *bool // nil defaults to true
 	ChecksumVerify     bool
 	SizeOnly           bool
+	NoHashFallback     bool
+	NoUpdateModtime    bool
 	MtimeTolerance     time.Duration
+	MtimeToleranceSet  bool // True when user explicitly passed --mtime-tolerance (disables auto-probe)
+	Checkers           int
 	Overwrite          *bool // nil defaults to true
 	Filters            []FilterRule
 	DownloadWorkers    int
@@ -158,26 +164,33 @@ type ProgressEvent struct {
 
 // TransferResult summarizes a completed Push or Pull run.
 type TransferResult struct {
-	DryRun          bool
-	FilesScanned    int
-	FilesPlanned    int
-	FilesSkipped    int
-	FilesDone       int
-	FilesDeleted    int
-	FilesFailed     int
-	BlobsUploaded   int
-	BlobsDeduped    int
-	BlobsDownloaded int
-	RangeRequests   int
-	RangeFallbacks  int
-	ReplicaFailover int
-	BytesLogical    int64
-	BytesWire       int64
-	BytesSavedDedup int64
-	EventsCommitted int
-	Duration        time.Duration
-	Warnings        []string
-	Errors          []TransferError
+	DryRun               bool
+	FilesScanned         int
+	FilesChecked         int
+	FilesPlanned         int
+	FilesSkipped         int
+	FilesSkippedFast     int
+	FilesSkippedHash     int
+	MtimesHealed         int
+	BytesHashed          int64
+	PartChunksResumed    int
+	EffectiveMtimeWindow time.Duration
+	FilesDone            int
+	FilesDeleted         int
+	FilesFailed          int
+	BlobsUploaded        int
+	BlobsDeduped         int
+	BlobsDownloaded      int
+	RangeRequests        int
+	RangeFallbacks       int
+	ReplicaFailover      int
+	BytesLogical         int64
+	BytesWire            int64
+	BytesSavedDedup      int64
+	EventsCommitted      int
+	Duration             time.Duration
+	Warnings             []string
+	Errors               []TransferError
 }
 
 func clampInt(v, def, minV, maxV int) int {

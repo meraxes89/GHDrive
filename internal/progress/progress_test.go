@@ -365,3 +365,25 @@ func TestActiveRowDeterministicSortAndCap(t *testing.T) {
 		t.Fatalf("expected (+2 more) overflow indicator, got:\n%s", joined)
 	}
 }
+
+// TestPhaseTransitionResetsEWMA verifies fast local check reads (100 MiB/s)
+// do not poison pull/push EWMA speed and ETA when transitioning phases.
+func TestPhaseTransitionResetsEWMA(t *testing.T) {
+	now := time.Unix(1000, 0)
+	tr := NewStatsTracker(now)
+	// Check phase: 200 MiB over 2s = 100 MiB/s.
+	tr.Update(Snapshot{Phase: "check", BytesDone: 0}, now)
+	tr.Update(Snapshot{Phase: "check", BytesDone: 200 * 1024 * 1024}, now.Add(2*time.Second))
+	if tr.SpeedBPS() < 50*1024*1024 {
+		t.Fatalf("expected high check speed, got %f", tr.SpeedBPS())
+	}
+
+	// Transition to pull: 10 MiB over 2s = 5 MiB/s.
+	tr.Update(Snapshot{Phase: "pull", BytesDone: 0, BytesTotal: 50 * 1024 * 1024}, now.Add(3*time.Second))
+	tr.Update(Snapshot{Phase: "pull", BytesDone: 10 * 1024 * 1024, BytesTotal: 50 * 1024 * 1024}, now.Add(5*time.Second))
+	got := tr.SpeedBPS()
+	want := float64(5 * 1024 * 1024)
+	if got > want*1.5 || got < want*0.5 {
+		t.Fatalf("expected pull speed ~5 MiB/s after phase reset, got %.1f MiB/s", got/(1024*1024))
+	}
+}

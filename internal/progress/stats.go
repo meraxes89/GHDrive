@@ -57,12 +57,40 @@ func NewStatsTracker(start time.Time) *StatsTracker {
 	}
 }
 
+func isPreTransferPhase(phase string) bool {
+	switch phase {
+	case "sync", "scan", "check":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTransferPhase(phase string) bool {
+	switch phase {
+	case "push", "pull", "upload", "pack", "verify":
+		return true
+	default:
+		return false
+	}
+}
+
 // Update merges s into the tracker and advances the time-decayed EWMA estimator.
 func (t *StatsTracker) Update(s Snapshot, now time.Time) {
 	if s.UpdatedAt.IsZero() {
 		s.UpdatedAt = now
 	}
-	if s.Phase != "" {
+	if s.Phase != "" && s.Phase != t.snap.Phase {
+		// Reset EWMA sliding window & byte baseline when transitioning from
+		// fast pre-transfer phases (sync/scan/check) into network transfer phases
+		// so local HDD check speed never poisons push/pull ETA.
+		if isPreTransferPhase(t.snap.Phase) && isTransferPhase(s.Phase) {
+			t.lastSampleTime = time.Time{}
+			t.lastSampleBytes = 0
+			t.ewmaBPS = 0
+			t.snap.BytesDone = 0
+			t.snap.SpeedBPS = 0
+		}
 		t.snap.Phase = s.Phase
 	}
 	if s.BytesDone >= t.snap.BytesDone {

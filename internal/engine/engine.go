@@ -134,9 +134,9 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 		return res, err
 	}
 
-	// 3. Diff & classify into lanes.
-	var emptyFiles, packFiles, standaloneFiles, chunkedFiles []ScannedFile
+	// 3. Unified 3-tier concurrent diff & classify into lanes (read-only on Push).
 	seenLogical := make(map[string]struct{}, len(scan.Files))
+	checkItems := make([]CheckItem, 0, len(scan.Files))
 	for _, sf := range scan.Files {
 		seenLogical[sf.LogicalPath] = struct{}{}
 		remote, exists, gerr := e.deps.Manifest.Index.GetEntry(sf.LogicalPath)
@@ -144,17 +144,53 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 			res.Errors = append(res.Errors, TransferError{Op: "diff", Path: sf.LogicalPath, Cause: gerr})
 			continue
 		}
-		if exists {
-			skip, serr := shouldSkipPush(sf, remote, ek.HashKey, opts)
-			if serr != nil {
-				res.Errors = append(res.Errors, TransferError{Op: "diff", Path: sf.LogicalPath, Cause: serr})
-				continue
-			}
-			if skip {
-				res.FilesSkipped++
-				continue
-			}
+		checkItems = append(checkItems, CheckItem{
+			LocalPath:   sf.LocalPath,
+			LogicalPath: sf.LogicalPath,
+			Remote:      remote,
+			HasRemote:   exists,
+		})
+	}
+	res.EffectiveMtimeWindow = opts.MtimeTolerance
+	pushOutcomes := CheckPool(ctx, checkItems, CheckConfig{
+		Direction:      CheckPush,
+		Workers:        opts.Checkers,
+		MtimeWindow:    opts.MtimeTolerance,
+		ChecksumOnly:   opts.ChecksumDiff,
+		SizeOnly:       opts.SizeOnly,
+		NoHashFallback: opts.NoHashFallback,
+		Overwrite:      true,
+		DryRun:         opts.DryRun,
+		HashKey:        ek.HashKey,
+		PauseWait:      opts.PauseWait,
+		OnProgress:     emit,
+		Logger:         e.deps.Logger,
+		Now:            e.now,
+	})
+	res.FilesChecked = len(checkItems)
+
+	var emptyFiles, packFiles, standaloneFiles, chunkedFiles []ScannedFile
+	scanByPath := make(map[string]ScannedFile, len(scan.Files))
+	for _, sf := range scan.Files {
+		scanByPath[sf.LogicalPath] = sf
+	}
+	for i, ci := range checkItems {
+		out := pushOutcomes[i]
+		res.BytesHashed += out.BytesHashed
+		switch out.Decision {
+		case DecisionError:
+			res.Errors = append(res.Errors, TransferError{Op: "diff", Path: ci.LogicalPath, Cause: out.Err})
+			continue
+		case DecisionSkipFast:
+			res.FilesSkipped++
+			res.FilesSkippedFast++
+			continue
+		case DecisionSkipHash:
+			res.FilesSkipped++
+			res.FilesSkippedHash++
+			continue
 		}
+		sf := scanByPath[ci.LogicalPath]
 		mode, cerr := pack.ClassifySize(sf.Size, e.deps.PackOpts)
 		if cerr != nil {
 			res.Errors = append(res.Errors, TransferError{Op: "classify", Path: sf.LogicalPath, Cause: cerr})
@@ -530,19 +566,66 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 		return res, err
 	}
 
-	// Skip check.
+	// Pre-check ModifyWindow auto-probe (Pull, !DryRun, !SizeOnly, !ChecksumVerify, MtimeTolerance unset).
+	effectiveWindow := opts.MtimeTolerance
+	if !opts.DryRun && !opts.SizeOnly && !opts.ChecksumVerify && !opts.MtimeToleranceSet {
+		if probed, perr := probeModifyWindow(rootAbs); perr != nil {
+			e.deps.Logger.Debug("mtime modify-window probe failed; falling back to 0", "root", rootAbs, "err", perr)
+		} else {
+			effectiveWindow = probed
+		}
+	}
+	res.EffectiveMtimeWindow = effectiveWindow
+
+	// Unified 3-tier concurrent check (preserves deterministic order for planner.go).
+	checkItems := make([]CheckItem, len(targets))
+	for i, t := range targets {
+		checkItems[i] = CheckItem{
+			LocalPath:   t.LocalPath,
+			LogicalPath: t.RelPath,
+			Remote:      t.Entry,
+			HasRemote:   true,
+		}
+	}
+	pullOutcomes := CheckPool(ctx, checkItems, CheckConfig{
+		Direction:       CheckPull,
+		Workers:         opts.Checkers,
+		MtimeWindow:     effectiveWindow,
+		ChecksumOnly:    opts.ChecksumVerify,
+		SizeOnly:        opts.SizeOnly,
+		NoHashFallback:  opts.NoHashFallback,
+		NoUpdateModtime: opts.NoUpdateModtime,
+		Overwrite:       opts.overwrite(),
+		DryRun:          opts.DryRun,
+		HashKey:         ek.HashKey,
+		PauseWait:       opts.PauseWait,
+		OnProgress:      emit,
+		Logger:          e.deps.Logger,
+		Now:             e.now,
+	})
+	res.FilesChecked = len(checkItems)
+
 	var needed []pullTarget
-	for _, t := range targets {
-		skip, serr := shouldSkipPull(t.LocalPath, t.Entry, ek.HashKey, opts)
-		if serr != nil {
-			res.Errors = append(res.Errors, TransferError{Op: "diff", Path: t.Entry.Path, Cause: serr})
-			continue
+	for i, t := range targets {
+		out := pullOutcomes[i]
+		res.BytesHashed += out.BytesHashed
+		if out.MtimeHealed {
+			res.MtimesHealed++
 		}
-		if skip {
+		switch out.Decision {
+		case DecisionError:
+			res.Errors = append(res.Errors, TransferError{Op: "diff", Path: t.Entry.Path, Cause: out.Err})
+		case DecisionSkipFast:
 			res.FilesSkipped++
-			continue
+			res.FilesSkippedFast++
+		case DecisionSkipHash:
+			res.FilesSkipped++
+			res.FilesSkippedHash++
+		case DecisionSkipConflict:
+			res.FilesSkipped++
+		case DecisionTransfer:
+			needed = append(needed, t)
 		}
-		needed = append(needed, t)
 	}
 	res.FilesPlanned = len(needed)
 
@@ -651,7 +734,7 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 		if ctx.Err() != nil {
 			break
 		}
-		if cerr := e.executeChunked(ctx, t, &stats, ek.HashKey, &warnMtime); cerr != nil {
+		if cerr := e.executeChunked(ctx, t, &stats, ek.HashKey, &warnMtime, opts.PauseWait); cerr != nil {
 			stats.filesFailed.Add(1)
 			addErr(TransferError{Op: "download-chunked", Path: t.Entry.Path, Cause: cerr})
 		}
@@ -667,6 +750,7 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 	res.RangeRequests = int(stats.rangeRequests.Load())
 	res.RangeFallbacks = int(stats.rangeFallbacks.Load())
 	res.ReplicaFailover = int(stats.replicaFailover.Load())
+	res.PartChunksResumed = int(stats.partChunksResumed.Load())
 	res.BytesLogical = stats.bytesLogical.Load()
 	res.BytesWire = stats.bytesWire.Load()
 	res.Duration = e.now().Sub(start)

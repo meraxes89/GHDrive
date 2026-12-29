@@ -92,4 +92,14 @@ ghdrive fsck --deep
 
 ---
 
+## Resuming a Pull on an External HDD (Tablet → Phone / OTG)
+
+Plug the same external drive into a second device and run the same `ghdrive pull` command — no shared local database is needed:
+
+- **Auto timestamp detection:** Before checking files, GHDrive probes the drive's timestamp precision (`1ns`, `10ms`, `1s`, or `2s` for FAT32/exFAT/Android OTG) unless you pass `--mtime-tolerance` explicitly.
+- **Smart 3-tier checking (`--checkers`, default `4`):** Files with matching size and timestamp skip instantly with zero disk reads. If the timestamp drifted (e.g. FAT32 timezone shift), GHDrive verifies the keyed BLAKE3 hash instead of re-downloading, skips the file, and quietly heals the local timestamp so the *next* resume is instant (skip healing with `--no-update-modtime`; disable fallback hashing with `--no-hash-fallback`).
+- **Large video/archive resume:** If a `>= 64 MiB` file was interrupted mid-download, the second device verifies completed chunks inside `<file>.ghdrive-part` and downloads only the missing ones.
+
+---
+
 [← 02 — Everyday Use](02-everyday-use.md) · Next: **[04 — Features & Maintenance →](04-features-and-maintenance.md)**

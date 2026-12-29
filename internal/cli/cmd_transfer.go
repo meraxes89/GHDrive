@@ -88,7 +88,9 @@ func newPushCmd(rc *rootContext) *cobra.Command {
 	f.BoolVar(&opts.CreateEmptyDirs, "create-empty-dirs", false, "Record explicit entries for empty directories")
 	f.BoolVar(&opts.ChecksumDiff, "checksum", false, "Compare keyed BLAKE3 hash instead of size/mtime")
 	f.BoolVar(&opts.SizeOnly, "size-only", false, "Skip files with matching size regardless of mtime")
+	f.BoolVar(&opts.NoHashFallback, "no-hash-fallback", false, "Do not fall back to hashing when size matches and mtime differs")
 	f.DurationVar(&opts.MtimeTolerance, "mtime-tolerance", 0, "Allowed mtime difference for fast-path diff")
+	f.IntVar(&opts.Checkers, "checkers", engine.DefaultCheckWorkers, "Concurrent file checker workers (1..32)")
 	f.BoolVar(&opts.VerifyDedup, "verify-dedup", false, "Confirm deduplicated blobs via store.Head")
 	f.BoolVar(&opts.RecoverOutbox, "recover-outbox", false, "Replace un-uploaded retired outbox seq with OpNoop")
 	f.IntVar(&opts.UploadWorkers, "workers", engine.DefaultUploadWorkers, "Concurrent upload workers")
@@ -123,6 +125,7 @@ func newPullCmd(rc *rootContext) *cobra.Command {
 			opts.Overwrite = engine.BoolPtr(!noOverwrite)
 			opts.Filters = rules
 			opts.RangeMergeGap = mergeGap
+			opts.MtimeToleranceSet = cmd.Flags().Changed("mtime-tolerance")
 
 			return rc.runWithApp(cmd.Context(), appProfile{
 				NeedRemote: true,
@@ -173,7 +176,10 @@ func newPullCmd(rc *rootContext) *cobra.Command {
 	f.BoolVar(&noSync, "no-sync", false, "Skip remote sync before pulling")
 	f.BoolVar(&opts.ChecksumVerify, "checksum", false, "Verify existing local files by keyed BLAKE3")
 	f.BoolVar(&opts.SizeOnly, "size-only", false, "Skip files with matching size regardless of mtime")
-	f.DurationVar(&opts.MtimeTolerance, "mtime-tolerance", 0, "Allowed mtime difference for fast-path skip")
+	f.BoolVar(&opts.NoHashFallback, "no-hash-fallback", false, "Do not fall back to hashing when size matches and mtime differs")
+	f.BoolVar(&opts.NoUpdateModtime, "no-update-modtime", false, "Do not heal local mtime after a verified hash match")
+	f.DurationVar(&opts.MtimeTolerance, "mtime-tolerance", 0, "Allowed mtime difference for fast-path skip (auto-probed when unset)")
+	f.IntVar(&opts.Checkers, "checkers", engine.DefaultCheckWorkers, "Concurrent file checker workers (1..32)")
 	f.BoolVar(&noOverwrite, "no-overwrite", false, "Skip differing existing local files")
 	f.IntVar(&opts.DownloadWorkers, "workers", engine.DefaultDownloadWorkers, "Concurrent download workers")
 	f.Float64Var(&opts.CoalesceRatio, "coalesce-ratio", engine.DefaultCoalesceRatio, "Frame-aligned wire ratio threshold for full-blob fetch")

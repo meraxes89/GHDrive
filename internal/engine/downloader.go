@@ -24,14 +24,15 @@ import (
 )
 
 type downloadStats struct {
-	blobsDownloaded atomic.Int64
-	rangeRequests   atomic.Int64
-	rangeFallbacks  atomic.Int64
-	replicaFailover atomic.Int64
-	bytesLogical    atomic.Int64
-	bytesWire       atomic.Int64
-	filesDone       atomic.Int64
-	filesFailed     atomic.Int64
+	blobsDownloaded   atomic.Int64
+	rangeRequests     atomic.Int64
+	rangeFallbacks    atomic.Int64
+	replicaFailover   atomic.Int64
+	bytesLogical      atomic.Int64
+	bytesWire         atomic.Int64
+	partChunksResumed atomic.Int64
+	filesDone         atomic.Int64
+	filesFailed       atomic.Int64
 }
 
 // sanitizeMode strips setuid/setgid/sticky bits and ensures owner +rw.
@@ -410,6 +411,7 @@ func (e *Engine) executeChunked(
 	stats *downloadStats,
 	hashKey [32]byte,
 	warnMtime *atomic.Bool,
+	pauseWait func(context.Context) error,
 ) error {
 	if err := os.MkdirAll(filepath.Dir(t.LocalPath), 0o755); err != nil {
 		return err
@@ -437,6 +439,23 @@ func (e *Engine) executeChunked(
 		}
 	}
 
+	// Cross-device stateless .ghdrive-part recovery when local SQLite has no row.
+	recoveredPart := false
+	if !reusePart && len(t.Entry.Refs) > 1 {
+		rdone, _, ok, rerr := recoverPartChunks(ctx, partPath, t.Entry, hashKey, pauseWait)
+		if rerr != nil {
+			return rerr
+		}
+		if ok && len(rdone) > 0 {
+			reusePart = true
+			recoveredPart = true
+			doneChunks = rdone
+			stats.partChunksResumed.Add(int64(len(rdone)))
+			e.deps.Logger.Info("recovered verified chunks from orphaned .ghdrive-part",
+				"path", t.Entry.Path, "chunks", len(rdone), "total_chunks", len(t.Entry.Refs))
+		}
+	}
+
 	flags := os.O_CREATE | os.O_RDWR
 	if !reusePart {
 		flags |= os.O_TRUNC
@@ -446,11 +465,13 @@ func (e *Engine) executeChunked(
 	if err != nil {
 		return err
 	}
-	if !reusePart {
-		if err := f.Truncate(t.Entry.Size); err != nil {
-			_ = f.Close()
-			_ = os.Remove(partPath)
-			return err
+	if !reusePart || recoveredPart {
+		if pinfo, serr := f.Stat(); serr != nil || pinfo.Size() != t.Entry.Size {
+			if err := f.Truncate(t.Entry.Size); err != nil {
+				_ = f.Close()
+				_ = os.Remove(partPath)
+				return err
+			}
 		}
 	}
 
@@ -501,6 +522,10 @@ func (e *Engine) executeChunked(
 		if doneChunks[idx] {
 			cp.Chunks[i].State = ChunkStateUploaded
 			continue
+		}
+		if err := pauseIfNeeded(ctx, pauseWait); err != nil {
+			_ = f.Close()
+			return err
 		}
 
 		if ctx.Err() != nil {
