@@ -35,22 +35,22 @@ type mockRelease struct {
 }
 
 type mockGitHub struct {
-	mu           sync.Mutex
-	nextRelID    int64
-	nextAssetID  int64
-	releases     map[string]*mockRelease
-	assets       map[int64]*mockAsset
-	tagRefs      map[string]bool
-	apiSrv       *httptest.Server
-	cdnSrv       *httptest.Server
-	cdnAuthSeen  atomic.Bool
-	cdnIgnoreRng atomic.Bool
-	cdnForce403  atomic.Bool
-	nextDropPut  atomic.Bool
+	mu             sync.Mutex
+	nextRelID      int64
+	nextAssetID    int64
+	releases       map[string]*mockRelease
+	assets         map[int64]*mockAsset
+	tagRefs        map[string]bool
+	apiSrv         *httptest.Server
+	cdnSrv         *httptest.Server
+	cdnAuthSeen    atomic.Bool
+	cdnIgnoreRng   atomic.Bool
+	cdnForce403    atomic.Bool
+	nextDropPut    atomic.Bool
 	nextCommitDrop atomic.Bool
-	linkEvil     atomic.Bool
-	linkLoop     atomic.Bool
-	apiHits      atomic.Int64
+	linkEvil       atomic.Bool
+	linkLoop       atomic.Bool
+	apiHits        atomic.Int64
 }
 
 func newMockGitHub(t *testing.T) *mockGitHub {

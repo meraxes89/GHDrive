@@ -59,8 +59,12 @@ func TestRegression_FooterTamperMatrix(t *testing.T) {
 		{"zero_count", func(b []byte) { binary.LittleEndian.PutUint32(b[n-8:n-4], 0) }},
 		{"bad_table_bytes", func(b []byte) { b[n-4] ^= 0x01 }},
 		{"zero_entry_len", func(b []byte) { binary.LittleEndian.PutUint64(b[tableStart+8:tableStart+16], 0) }},
-		{"entry_past_data_end", func(b []byte) { binary.LittleEndian.PutUint64(b[tableStart+FooterEntrySize+8:tableStart+FooterEntrySize+16], 999999) }},
-		{"overlapping_entries", func(b []byte) { binary.LittleEndian.PutUint64(b[tableStart+FooterEntrySize:tableStart+FooterEntrySize+8], 100) }},
+		{"entry_past_data_end", func(b []byte) {
+			binary.LittleEndian.PutUint64(b[tableStart+FooterEntrySize+8:tableStart+FooterEntrySize+16], 999999)
+		}},
+		{"overlapping_entries", func(b []byte) {
+			binary.LittleEndian.PutUint64(b[tableStart+FooterEntrySize:tableStart+FooterEntrySize+8], 100)
+		}},
 	}
 
 	for _, tc := range cases {

@@ -317,12 +317,12 @@ func (e *Engine) uploadPackGroup(
 		pending = nil
 		pendingMetaEst = 0
 		emit(ProgressEvent{
-			Time:       e.now(),
-			Phase:      "pack",
-			BlobID:     fmt.Sprintf("%x", pr.BlobID[:8]),
-			BytesDone:  stats.bytesLogical.Load(),
-			BytesWire:  stats.bytesWire.Load(),
-			FilesDone:  int(stats.filesDone.Load()),
+			Time:      e.now(),
+			Phase:     "pack",
+			BlobID:    fmt.Sprintf("%x", pr.BlobID[:8]),
+			BytesDone: stats.bytesLogical.Load(),
+			BytesWire: stats.bytesWire.Load(),
+			FilesDone: int(stats.filesDone.Load()),
 		})
 		return committer.add(ctx, unit)
 	}

@@ -21,8 +21,8 @@ type LocalFSStore struct {
 	root         string
 	maxAssetsVol int
 
-	mu             sync.Mutex
-	bytesUploaded  atomic.Int64
+	mu              sync.Mutex
+	bytesUploaded   atomic.Int64
 	bytesDownloaded atomic.Int64
 }
 

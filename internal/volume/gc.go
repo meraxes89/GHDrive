@@ -39,14 +39,14 @@ const (
 
 // GCAction describes one planned or executed GC action.
 type GCAction struct {
-	Kind       ActionKind
-	VolumeTag  string
-	AssetName  string
-	BlobID     [32]byte
-	Bytes      int64
-	Reason     string
-	Executed   bool
-	Error      string
+	Kind      ActionKind
+	VolumeTag string
+	AssetName string
+	BlobID    [32]byte
+	Bytes     int64
+	Reason    string
+	Executed  bool
+	Error     string
 }
 
 // DeviceActivity is an advisory report of last-seen HLC per device.
@@ -58,10 +58,10 @@ type DeviceActivity struct {
 
 // GCPlan summarizes planned/executed GC work.
 type GCPlan struct {
-	Actions []GCAction
-	Devices []DeviceActivity
-	Deleted int
-	Retired int
+	Actions  []GCAction
+	Devices  []DeviceActivity
+	Deleted  int
+	Retired  int
 	Canceled int
 }
 

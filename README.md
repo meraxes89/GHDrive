@@ -10,7 +10,7 @@ GHDrive turns a **dedicated private** GitHub repository's Releases page into a z
 - **GitHub-Limit Native:** Fixed **64 MiB** chunks for large files + **64 MiB** packfiles (`GHPK` v1 footer) for small files, with per-device volume rollover at **950 assets** (headroom under GitHub's 2 GiB/asset and 1,000-asset/release caps).
 - **Lock-Free Multi-Device Sync:** Append-only encrypted `GHM1` event deltas merged via Hybrid Logical Clock (`HLC`), compact `SeqSet` snapshots, and durable outbox-guarded sync (`SyncPull` → outbox GC guard → `FlushOutbox`).
 - **Smart Retrieval & Safety:** Local pure-Go SQLite index (`modernc.org/sqlite`) for instant offline browsing, frame-aligned read-coalescing downloads, `.ghdrive-part` resume, `os.Root` containment, case-collision checks, and two-phase GC (`retire` → `sweep`).
-- **Pure Go (`CGO_ENABLED=0`):** Single static binary across Linux, macOS, Windows, and Termux (`android/arm64`).
+- **Pure Go (`CGO_ENABLED=0`):** Single static binary across Linux, Windows, and Termux (`android/arm64`).
 
 ## Quick Start
 
@@ -96,7 +96,7 @@ make fmt-check
 make vet
 make test          # CGO_ENABLED=0 go test -timeout=5m -count=1 ./...
 make test-race     # Linux / CGO_ENABLED=1
-make cross         # Pure-Go cross-compile matrix (6 targets)
+make cross         # Pure-Go cross-compile matrix (4 targets)
 make smoke-compile # Verify //go:build live smoke test compiles
 ```
 

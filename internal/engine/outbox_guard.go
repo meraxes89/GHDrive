@@ -16,7 +16,7 @@ import (
 //     If any referenced blob is BlobGCRetiring or BlobGCDeleted, check store.Head:
 //     - exists remotely -> mark applied locally and surface ErrOutboxBlobRetired.
 //     - ErrNotFound -> either halt with ErrOutboxBlobRetired or (when recoverOutbox)
-//       replace that un-uploaded seq with an empty OpNoop event to keep SeqSet contiguous.
+//     replace that un-uploaded seq with an empty OpNoop event to keep SeqSet contiguous.
 //  3. Manifest.FlushOutbox(ctx) — publish only approved events.
 func (e *Engine) outboxGuardedSync(ctx context.Context, recoverOutbox bool) (manifest.SyncResult, error) {
 	res, err := e.deps.Manifest.SyncPull(ctx)

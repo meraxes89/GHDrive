@@ -31,7 +31,7 @@ build:
 
 cross:
 	@mkdir -p dist
-	@for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 android/arm64; do \
+	@for target in linux/amd64 linux/arm64 windows/amd64 android/arm64; do \
 		os="$${target%/*}"; arch="$${target#*/}"; ext=""; \
 		if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
 		echo "building $$os/$$arch"; \

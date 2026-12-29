@@ -29,10 +29,16 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
           cache: true
       - name: Format check
-        run: test -z "$(gofmt -l .)"
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
       - name: Verify modules
         run: |
           go mod verify
@@ -57,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     permissions:
@@ -68,10 +74,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
           cache: true
       - name: Cross-OS pure-Go tests
-        run: CGO_ENABLED=0 go test -timeout=5m -count=1 ./internal/config/... ./internal/storage/... ./internal/manifest/... ./internal/engine/... ./internal/cli/...
+        env:
+          CGO_ENABLED: "0"
+        run: go test -timeout=5m -count=1 ./internal/config/... ./internal/storage/... ./internal/manifest/... ./internal/engine/... ./internal/cli/...
 
   cross-build:
     strategy:
@@ -80,8 +88,6 @@ jobs:
         include:
           - { goos: linux, goarch: amd64 }
           - { goos: linux, goarch: arm64 }
-          - { goos: darwin, goarch: amd64 }
-          - { goos: darwin, goarch: arm64 }
           - { goos: windows, goarch: amd64 }
           - { goos: android, goarch: arm64 }
     runs-on: ubuntu-latest
@@ -94,7 +100,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
           cache: true
       - name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
         run: |
@@ -115,7 +121,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
           cache: true
       - name: Run pinned govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -44,7 +43,7 @@ func NewRunTempDir(baseDir string, maxBytes int64) (*RunTempDir, error) {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := tryLockFile(lf); err != nil {
 		_ = lf.Close()
 		_ = os.RemoveAll(dir)
 		return nil, err
@@ -75,7 +74,7 @@ func (r *RunTempDir) Close() error {
 
 	_ = os.RemoveAll(r.Path)
 	if r.lockFile != nil {
-		_ = syscall.Flock(int(r.lockFile.Fd()), syscall.LOCK_UN)
+		unlockFile(r.lockFile)
 		_ = r.lockFile.Close()
 	}
 	return nil
@@ -126,13 +125,13 @@ func CleanupTemp(baseDir string, maxAge time.Duration) int {
 		lockPath := filepath.Join(dir, ".lock")
 		lf, err := os.OpenFile(lockPath, os.O_RDWR, 0600)
 		if err == nil {
-			err = syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			err = tryLockFile(lf)
 			if err != nil {
 				// Live sibling process holds lock; skip.
 				_ = lf.Close()
 				continue
 			}
-			_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+			unlockFile(lf)
 			_ = lf.Close()
 		}
 		if err := os.RemoveAll(dir); err == nil {

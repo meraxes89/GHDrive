@@ -6,7 +6,7 @@
 
 > **Implementation Notes:**
 > - `release.yml` uses valid glob `v[0-9]*.[0-9]*.[0-9]*` + strict bash SemVer regex, `needs: [validate-tag, verify, build]`, `prerelease` detection, deterministic `SOURCE_DATE_EPOCH` archives, `SHA256SUMS.txt` self-verification, and SHA-pinned actions with `permissions: {}`.
-> - `ci.yml` runs `gofmt`, `go mod verify`, `go mod tidy -diff`, `go vet`, Linux `-race`, `CGO_ENABLED=0`, cross-OS (`windows-latest`, `macos-latest`), 6-target `cross-build`, `-tags=live` compile gate, and pinned `govulncheck@v1.1.4`.
+> - `ci.yml` runs `gofmt`, `go mod verify`, `go mod tidy -diff`, `go vet`, Linux `-race`, `CGO_ENABLED=0`, cross-OS (`windows-latest`), 4-target `cross-build`, `-tags=live` compile gate, and pinned `govulncheck@v1.1.4`.
 > - `test/smoke/github_live_test.go` fails closed unless `GHDRIVE_LIVE_CONFIRM_DESTRUCTIVE=1` and the target repo has zero `meta-*`/`vol-*` volumes; cleans up under detached `context.Background()` timeout.
 > - **No Git tag or GitHub Release was created.**
 
@@ -21,7 +21,7 @@ S1–S8 give GHDrive a complete, working, zero-knowledge CLI. S9 hardens it for 
   - `gofmt -l .` formatting gate
   - `go vet ./...`
   - `CGO_ENABLED=1 go test -race -count=1 ./...` on Linux (catches races Termux `android/arm64` cannot run)
-  - `CGO_ENABLED=0` cross-platform build matrix (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`, `android/arm64`)
+  - `CGO_ENABLED=0` cross-platform build matrix (`linux/amd64`, `linux/arm64`, `windows/amd64`, `android/arm64`)
   - Least-privilege `permissions: contents: read`
 - **GitHub Actions Release (`.github/workflows/release.yml`):**
   - Triggered strictly on `v*.*.*` tags
@@ -75,7 +75,7 @@ SECURITY.md              # Threat model & public-repo metadata disclosure
      - `CGO_ENABLED=1 go test -race -count=1 ./...`
      - `CGO_ENABLED=0 go test -count=1 ./test/integration/...`
   2. **`cross-build` (`ubuntu-latest`, Go `1.26.x`):**
-     - Matrix: `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`, `android/arm64`
+     - Matrix: `linux/amd64`, `linux/arm64`, `windows/amd64`, `android/arm64`
      - `CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -trimpath ./cmd/ghdrive`
   3. **`vulncheck` (`ubuntu-latest`, advisory / pinned):**
      - `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` (or pinned version — *see Open Question #2*)
@@ -140,6 +140,6 @@ SECURITY.md              # Threat model & public-repo metadata disclosure
 - [ ] `gofmt -l .` returns empty
 - [ ] `go vet ./...` passes
 - [ ] `CGO_ENABLED=0 go test -count=1 ./...` passes (including `test/integration/...`)
-- [ ] Cross-compile check succeeds for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`, `android/arm64`
+- [ ] Cross-compile check succeeds for `linux/amd64`, `linux/arm64`, `windows/amd64`, `android/arm64`
 - [ ] Built binary reports injected `-ldflags` version/commit/date
 - [ ] `README.md`, `SECURITY.md`, `Makefile`, and `docs/s9-hardening-release.md` accurate and consistent with S1–S8

@@ -21,8 +21,8 @@ const (
 	DefaultGitHubAPIBase    = "https://api.github.com"
 	DefaultGitHubUploadBase = "https://uploads.github.com"
 
-	minChunkSize      = DefaultFrameSize    // 4 MiB
-	maxChunkSize      = 1024 * 1024 * 1024  // 1 GiB
+	minChunkSize      = DefaultFrameSize   // 4 MiB
+	maxChunkSize      = 1024 * 1024 * 1024 // 1 GiB
 	maxTransfers      = 64
 	maxVolumeAssetCap = 999
 )

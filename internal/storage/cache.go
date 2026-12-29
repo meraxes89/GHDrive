@@ -31,15 +31,15 @@ type volAssetsEntry struct {
 // metadataCache is a bounded LRU cache for volume metadata, per-volume asset
 // maps, and short-lived pre-signed CDN URLs.
 type metadataCache struct {
-	mu           sync.Mutex
-	maxVolumes   int
-	maxAssets    int
-	totalAssets  int
-	volumes      map[string]VolumeInfo
-	assetMaps    map[string]*volAssetsEntry
-	lruOrder     *list.List // front = most recently used
-	signedURLs   map[string]signedURLEntry
-	nowFunc      func() time.Time
+	mu          sync.Mutex
+	maxVolumes  int
+	maxAssets   int
+	totalAssets int
+	volumes     map[string]VolumeInfo
+	assetMaps   map[string]*volAssetsEntry
+	lruOrder    *list.List // front = most recently used
+	signedURLs  map[string]signedURLEntry
+	nowFunc     func() time.Time
 }
 
 func newMetadataCache(maxVolumes, maxAssets int, nowFunc func() time.Time) *metadataCache {
