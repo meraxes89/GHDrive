@@ -70,7 +70,11 @@ func (m *Manager) Sync(ctx context.Context) (SyncResult, error) {
 		return SyncResult{}, err
 	}
 	defer lk.Release()
+	return m.SyncWithLockHeld(ctx)
+}
 
+// SyncWithLockHeld runs Sync assuming the caller already holds manifest.lock.
+func (m *Manager) SyncWithLockHeld(ctx context.Context) (SyncResult, error) {
 	var res SyncResult
 
 	// 1. Flush any durable local outbox events first.
@@ -117,6 +121,14 @@ func (m *Manager) CommitBatch(ctx context.Context, ops []EventOp) (*Event, strin
 		return nil, "", err
 	}
 	defer lk.Release()
+	return m.CommitBatchWithLockHeld(ctx, ops)
+}
+
+// CommitBatchWithLockHeld commits ops assuming the caller already holds manifest.lock.
+func (m *Manager) CommitBatchWithLockHeld(ctx context.Context, ops []EventOp) (*Event, string, error) {
+	if len(ops) == 0 {
+		return nil, "", nil
+	}
 
 	nowMS := m.now().UnixMilli()
 	curHLC, err := m.Index.GetLocalHLC()

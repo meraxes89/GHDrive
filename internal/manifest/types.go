@@ -76,24 +76,38 @@ type FileEntry struct {
 	DeviceID    string
 }
 
+// BlobGCState tracks two-phase GC lifecycle per (blob_id, release_tag).
+type BlobGCState uint8
+
+const (
+	BlobGCLive     BlobGCState = 0
+	BlobGCRetiring BlobGCState = 1
+	BlobGCDeleted  BlobGCState = 2
+)
+
 // BlobRecord describes one physical location (release tag) holding a blob.
 type BlobRecord struct {
-	BlobID     [32]byte
-	ReleaseTag string
-	EncSize    int64
-	PlainSize  int64
-	Kind       BlobKind
-	CreatedHLC HLC
-	DeviceID   string
+	BlobID      [32]byte
+	ReleaseTag  string
+	EncSize     int64
+	PlainSize   int64
+	Kind        BlobKind
+	CreatedHLC  HLC
+	DeviceID    string
+	GCState     BlobGCState
+	GCMarkedHLC HLC
+	GCHLC       HLC
+	GCDeviceID  string
 }
 
 // OpKind identifies a mutation inside an Event.
 type OpKind uint8
 
 const (
-	OpPut    OpKind = 0x10
-	OpDelete OpKind = 0x11
-	OpMove   OpKind = 0x12
+	OpPut       OpKind = 0x10
+	OpDelete    OpKind = 0x11
+	OpMove      OpKind = 0x12
+	OpBlobState OpKind = 0x14
 )
 
 // EventOp is one validated operation inside an immutable Event delta.
@@ -109,6 +123,12 @@ type EventOp struct {
 	ChunkAlgo   string
 	Refs        []pack.BlobRef
 	InlineBlobs []BlobRecord
+
+	// OpBlobState fields (Kind == OpBlobState).
+	BlobID      [32]byte
+	ReleaseTag  string
+	BlobState   BlobGCState
+	StateReason uint8
 }
 
 // Event is an immutable control-plane delta stored as evt_<hlc>_<devID>_<seq>.enc.
@@ -271,6 +291,13 @@ func ValidateEvent(ev *Event) error {
 			}
 			seenTargets[op.OldPath] = struct{}{}
 			seenTargets[op.Path] = struct{}{}
+		case OpBlobState:
+			if op.ReleaseTag == "" {
+				return fmt.Errorf("%w: op %d OpBlobState missing release_tag", ErrInvalidOp, i)
+			}
+			if op.BlobState > BlobGCDeleted {
+				return fmt.Errorf("%w: op %d invalid BlobState %d", ErrInvalidOp, i, op.BlobState)
+			}
 		default:
 			return fmt.Errorf("%w: op %d unknown kind 0x%02x", ErrInvalidOp, i, op.Kind)
 		}

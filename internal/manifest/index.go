@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const CurrentSchemaVersion = 1
+const CurrentSchemaVersion = 2
 
 const schemaDDL = `
 CREATE TABLE IF NOT EXISTS meta_state (
@@ -73,6 +73,10 @@ CREATE TABLE IF NOT EXISTS blob_locations (
 	kind         INTEGER NOT NULL,
 	hlc_packed   INTEGER NOT NULL,
 	device_id    TEXT NOT NULL,
+	gc_state     INTEGER NOT NULL DEFAULT 0,
+	gc_marked_hlc INTEGER NOT NULL DEFAULT 0,
+	gc_hlc       INTEGER NOT NULL DEFAULT 0,
+	gc_device_id TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (blob_id, release_tag)
 );
 CREATE INDEX IF NOT EXISTS idx_blob_loc_release ON blob_locations(release_tag);
@@ -178,10 +182,26 @@ func OpenIndex(stateDir string) (*Index, error) {
 			_ = db.Close()
 			return nil, err
 		}
-		if _, err := tx.Exec(schemaDDL); err != nil {
-			_ = tx.Rollback()
-			_ = db.Close()
-			return nil, err
+		if userVer == 0 {
+			if _, err := tx.Exec(schemaDDL); err != nil {
+				_ = tx.Rollback()
+				_ = db.Close()
+				return nil, err
+			}
+		} else if userVer == 1 {
+			alters := []string{
+				`ALTER TABLE blob_locations ADD COLUMN gc_state INTEGER NOT NULL DEFAULT 0`,
+				`ALTER TABLE blob_locations ADD COLUMN gc_marked_hlc INTEGER NOT NULL DEFAULT 0`,
+				`ALTER TABLE blob_locations ADD COLUMN gc_hlc INTEGER NOT NULL DEFAULT 0`,
+				`ALTER TABLE blob_locations ADD COLUMN gc_device_id TEXT NOT NULL DEFAULT ''`,
+			}
+			for _, q := range alters {
+				if _, err := tx.Exec(q); err != nil {
+					_ = tx.Rollback()
+					_ = db.Close()
+					return nil, err
+				}
+			}
 		}
 		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, CurrentSchemaVersion)); err != nil {
 			_ = tx.Rollback()
@@ -377,6 +397,10 @@ func (idx *Index) ApplyEvent(assetName, releaseTag string, ev *Event, newLocalHL
 			if err := applyEntryLWW(tx, moved); err != nil {
 				return err
 			}
+		case OpBlobState:
+			if err := applyBlobStateLWW(tx, op.BlobID, op.ReleaseTag, op.BlobState, ev.HLC, ev.DeviceID); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -545,12 +569,142 @@ func upsertBlobTx(tx *sql.Tx, b BlobRecord) error {
 	if err != nil {
 		return err
 	}
+	mh, _ := b.GCMarkedHLC.PackInt64()
+	gh, _ := b.GCHLC.PackInt64()
 	_, err = tx.Exec(`
-		INSERT INTO blob_locations(blob_id, release_tag, enc_size, plain_size, kind, hlc_packed, device_id)
-		VALUES(?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO blob_locations(blob_id, release_tag, enc_size, plain_size, kind, hlc_packed, device_id, gc_state, gc_marked_hlc, gc_hlc, gc_device_id)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(blob_id, release_tag) DO NOTHING
-	`, b.BlobID[:], b.ReleaseTag, b.EncSize, b.PlainSize, int(b.Kind), hp, b.DeviceID)
+	`, b.BlobID[:], b.ReleaseTag, b.EncSize, b.PlainSize, int(b.Kind), hp, b.DeviceID, int(b.GCState), mh, gh, b.GCDeviceID)
 	return err
+}
+
+func applyBlobStateLWW(tx *sql.Tx, blobID [32]byte, releaseTag string, state BlobGCState, evHLC HLC, evDev string) error {
+	var curGCHLCInt int64
+	var curGCDev string
+	err := tx.QueryRow(`SELECT gc_hlc, gc_device_id FROM blob_locations WHERE blob_id = ? AND release_tag = ?`, blobID[:], releaseTag).Scan(&curGCHLCInt, &curGCDev)
+	if err == sql.ErrNoRows {
+		// If the row was never seen yet (e.g. out-of-order replay), insert a stub
+		// so the state transition is not lost.
+		evHP, herr := evHLC.PackInt64()
+		if herr != nil {
+			return herr
+		}
+		var marked int64
+		if state == BlobGCRetiring {
+			marked = evHP
+		}
+		_, err = tx.Exec(`
+			INSERT INTO blob_locations(blob_id, release_tag, enc_size, plain_size, kind, hlc_packed, device_id, gc_state, gc_marked_hlc, gc_hlc, gc_device_id)
+			VALUES(?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?)
+		`, blobID[:], releaseTag, evHP, evDev, int(state), marked, evHP, evDev)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	curHLC, uerr := UnpackHLC(uint64(curGCHLCInt))
+	if uerr != nil {
+		return uerr
+	}
+	if !curHLC.IsZero() && !ShouldWin(evHLC, evDev, curHLC, curGCDev) {
+		return nil
+	}
+	evHP, herr := evHLC.PackInt64()
+	if herr != nil {
+		return herr
+	}
+	var marked int64
+	if state == BlobGCRetiring {
+		marked = evHP
+	}
+	_, err = tx.Exec(`
+		UPDATE blob_locations
+		SET gc_state = ?, gc_marked_hlc = ?, gc_hlc = ?, gc_device_id = ?
+		WHERE blob_id = ? AND release_tag = ?
+	`, int(state), marked, evHP, evDev, blobID[:], releaseTag)
+	return err
+}
+
+// ProtectedBlobIDs returns the union of blob IDs referenced by live entries
+// (entry_blob_refs) and in-flight transfer_queue rows (both refs_blob and
+// done_chunks_blob). Callers must also guard against non-empty outbox_events.
+func (idx *Index) ProtectedBlobIDs() (map[[32]byte]struct{}, error) {
+	out := make(map[[32]byte]struct{})
+
+	rows, err := idx.db.Query(`SELECT DISTINCT blob_id FROM entry_blob_refs`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if len(raw) == 32 {
+			var id [32]byte
+			copy(id[:], raw)
+			out[id] = struct{}{}
+		}
+	}
+	_ = rows.Close()
+
+	trows, err := idx.db.Query(`SELECT refs_blob, done_chunks_blob FROM transfer_queue WHERE state != 'committed'`)
+	if err != nil {
+		return nil, err
+	}
+	for trows.Next() {
+		var refsRaw, doneRaw []byte
+		if err := trows.Scan(&refsRaw, &doneRaw); err != nil {
+			_ = trows.Close()
+			return nil, err
+		}
+		for _, blob := range [][]byte{refsRaw, doneRaw} {
+			if len(blob) == 0 {
+				continue
+			}
+			refs, derr := DecodeRefs(blob)
+			if derr != nil {
+				continue
+			}
+			for _, r := range refs {
+				out[r.BlobID] = struct{}{}
+			}
+		}
+	}
+	_ = trows.Close()
+	return out, nil
+}
+
+// AddTransferQueueBlobs is a small test/S7 helper inserting a transfer_queue row.
+func (idx *Index) AddTransferQueueBlobs(localPath, logicalPath, state string, refsBlob, doneChunksBlob []byte) error {
+	_, err := idx.db.Exec(`
+		INSERT INTO transfer_queue(local_path, logical_path, state, size, mtime_ns, refs_blob, done_chunks_blob, updated_at)
+		VALUES(?, ?, ?, 0, 0, ?, ?, ?)
+		ON CONFLICT(logical_path) DO UPDATE SET state=excluded.state, refs_blob=excluded.refs_blob, done_chunks_blob=excluded.done_chunks_blob, updated_at=excluded.updated_at
+	`, localPath, logicalPath, state, refsBlob, doneChunksBlob, time.Now().Unix())
+	return err
+}
+
+// ListDeviceLastHLC returns the highest observed HLC per device in applied_events.
+func (idx *Index) ListDeviceLastHLC() (map[string]HLC, error) {
+	rows, err := idx.db.Query(`SELECT device_id, MAX(hlc_packed) FROM applied_events GROUP BY device_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]HLC)
+	for rows.Next() {
+		var dev string
+		var hp int64
+		if err := rows.Scan(&dev, &hp); err != nil {
+			return nil, err
+		}
+		h, _ := UnpackHLC(uint64(hp))
+		out[dev] = h
+	}
+	return out, rows.Err()
 }
 
 // QuarantineEvent persists a skipped event in quarantined_events.
@@ -652,7 +806,7 @@ func (idx *Index) ListLiveChildren(dirPath string) ([]FileEntry, error) {
 // GetBlobLocations returns all known release tags holding blobID.
 func (idx *Index) GetBlobLocations(blobID [32]byte) ([]BlobRecord, error) {
 	rows, err := idx.db.Query(`
-		SELECT blob_id, release_tag, enc_size, plain_size, kind, hlc_packed, device_id
+		SELECT blob_id, release_tag, enc_size, plain_size, kind, hlc_packed, device_id, gc_state, gc_marked_hlc, gc_hlc, gc_device_id
 		FROM blob_locations WHERE blob_id = ? ORDER BY release_tag
 	`, blobID[:])
 	if err != nil {
@@ -665,7 +819,7 @@ func (idx *Index) GetBlobLocations(blobID [32]byte) ([]BlobRecord, error) {
 // ListAllBlobs returns every known (blob_id, release_tag) row.
 func (idx *Index) ListAllBlobs() ([]BlobRecord, error) {
 	rows, err := idx.db.Query(`
-		SELECT blob_id, release_tag, enc_size, plain_size, kind, hlc_packed, device_id
+		SELECT blob_id, release_tag, enc_size, plain_size, kind, hlc_packed, device_id, gc_state, gc_marked_hlc, gc_hlc, gc_device_id
 		FROM blob_locations ORDER BY blob_id, release_tag
 	`)
 	if err != nil {
@@ -863,12 +1017,17 @@ func scanBlobs(rows *sql.Rows) ([]BlobRecord, error) {
 		var id []byte
 		var kind int
 		var hp int64
-		if err := rows.Scan(&id, &b.ReleaseTag, &b.EncSize, &b.PlainSize, &kind, &hp, &b.DeviceID); err != nil {
+		var gcState int
+		var gcMarked, gcHLC int64
+		if err := rows.Scan(&id, &b.ReleaseTag, &b.EncSize, &b.PlainSize, &kind, &hp, &b.DeviceID, &gcState, &gcMarked, &gcHLC, &b.GCDeviceID); err != nil {
 			return nil, err
 		}
 		copy(b.BlobID[:], id)
 		b.Kind = BlobKind(kind)
 		b.CreatedHLC, _ = UnpackHLC(uint64(hp))
+		b.GCState = BlobGCState(gcState)
+		b.GCMarkedHLC, _ = UnpackHLC(uint64(gcMarked))
+		b.GCHLC, _ = UnpackHLC(uint64(gcHLC))
 		out = append(out, b)
 	}
 	return out, rows.Err()

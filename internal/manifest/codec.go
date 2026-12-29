@@ -27,6 +27,7 @@ const (
 	TagOpDelete    uint8 = 0x11
 	TagOpMove      uint8 = 0x12
 	TagBlobRecord  uint8 = 0x13
+	TagOpBlobState uint8 = 0x14
 	TagSnapEntry   uint8 = 0x20
 	TagEndMarker   uint8 = 0xFF
 
@@ -92,6 +93,14 @@ func EncodeEvent(ev *Event) ([]byte, error) {
 			writeLPBytes(&pb, EncodeRefs(op.Refs))
 			writeInlineBlobs(&pb, op.InlineBlobs)
 			if err := writeTLV(&body, TagOpMove, pb.Bytes()); err != nil {
+				return nil, err
+			}
+		case OpBlobState:
+			pb.Write(op.BlobID[:])
+			writeLPString(&pb, op.ReleaseTag)
+			pb.WriteByte(byte(op.BlobState))
+			pb.WriteByte(op.StateReason)
+			if err := writeTLV(&body, TagOpBlobState, pb.Bytes()); err != nil {
 				return nil, err
 			}
 		default:
@@ -286,6 +295,25 @@ func decodeEventOp(tag uint8, payload []byte) (EventOp, error) {
 		if op.InlineBlobs, err = readInlineBlobs(pr); err != nil {
 			return op, err
 		}
+	case TagOpBlobState:
+		op.Kind = OpBlobState
+		if _, err := io.ReadFull(pr, op.BlobID[:]); err != nil {
+			return op, fmt.Errorf("%w: truncated OpBlobState BlobID", ErrCorruptEvent)
+		}
+		var err error
+		if op.ReleaseTag, err = readLPString(pr, 128); err != nil {
+			return op, err
+		}
+		st, err := pr.ReadByte()
+		if err != nil {
+			return op, fmt.Errorf("%w: truncated OpBlobState state", ErrCorruptEvent)
+		}
+		op.BlobState = BlobGCState(st)
+		rsn, err := pr.ReadByte()
+		if err != nil {
+			return op, fmt.Errorf("%w: truncated OpBlobState reason", ErrCorruptEvent)
+		}
+		op.StateReason = rsn
 	default:
 		return op, fmt.Errorf("%w: unexpected event TLV tag 0x%02x", ErrCorruptEvent, tag)
 	}
