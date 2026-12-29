@@ -1,0 +1,26 @@
+# Binaries & build output
+/bin/
+/dist/
+/ghdrive
+/ghdrive.exe
+*.test
+*.out
+
+# Secrets & local config
+.env
+.env.local
+.env.*.local
+
+# Local runtime state & partial downloads
+.ghdrive/
+*.db
+*.db-shm
+*.db-wal
+*.ghdrive-part
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
