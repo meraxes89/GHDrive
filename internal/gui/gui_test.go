@@ -179,9 +179,9 @@ func TestGUISecurityAndDisabledCalls(t *testing.T) {
 		t.Fatalf("foreign Origin code = %d, want 403", rec.Code)
 	}
 
-	// core/command -> 403 hard-disabled.
-	if rec := rcPost(t, srv, pw, "/core/command", map[string]any{"command": "version"}); rec.Code != http.StatusForbidden {
-		t.Fatalf("core/command code = %d, want 403", rec.Code)
+	// core/command -> 501 hard-disabled (never 403, which triggers rclone-web logout).
+	if rec := rcPost(t, srv, pw, "/core/command", map[string]any{"command": "version"}); rec.Code != http.StatusNotImplemented {
+		t.Fatalf("core/command code = %d, want 501", rec.Code)
 	}
 
 	// mount/mount & config/create -> 501.

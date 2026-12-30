@@ -23,8 +23,11 @@ import (
 func (s *Server) dispatchRC(w http.ResponseWriter, r *http.Request, call string, params map[string]any) {
 	switch call {
 	// Hard-disabled dangerous calls.
+	// Return 501 (not 403) because rclone-web v1.2.3 treats ANY 403 from
+	// background calls like core/command {command:"selfupdate",arg:["--check"]}
+	// as an auth failure and immediately logs the user out.
 	case "core/command":
-		writeRCError(w, http.StatusForbidden, "core/command is disabled for security")
+		writeRCError(w, http.StatusNotImplemented, "core/command is disabled for security")
 		return
 
 	// Unsupported rclone subsystems (clean 501 responses).
