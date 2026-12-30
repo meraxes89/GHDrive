@@ -37,6 +37,23 @@ const FORBIDDEN_API_PACKAGES = [
     '@tanstack/react-query',
 ]
 
+const MAX_FILE_LOC = 350
+
+// Shrink-only LOC allowlist for files currently above MAX_FILE_LOC.
+// Refactored files must be removed; untouched legacy files must not grow.
+const MAX_LOC_ALLOWLIST = {
+    'features/dashboard/Dashboard.tsx': 804,
+    'features/settings/Settings.tsx': 703,
+    'features/legacy/ServesNew.tsx': 584,
+    'features/legacy/MountsNew.tsx': 574,
+    'api/adapters/rc/jobs.ts': 444,
+    'features/legacy/Remotes.tsx': 442,
+    'features/transfers/TransfersTable.tsx': 375,
+    'features/dashboard/Changelog.tsx': 370,
+    'features/explorer/ExplorerPage.tsx': 361,
+    'features/legacy/RemotesNew.tsx': 356,
+}
+
 const EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.tsx']
 
 function collectFiles(dir) {
@@ -124,6 +141,13 @@ for (const file of files) {
     const fromRel = toPosix(path.relative(srcDir, file))
     const from = classify(fromRel)
     const source = fs.readFileSync(file, 'utf8')
+    const loc = source.length === 0 ? 0 : source.split(/\r?\n/).length - (source.endsWith('\n') ? 1 : 0)
+    if (from.layer !== 'shared' && from.layer !== 'other') {
+        const limit = MAX_LOC_ALLOWLIST[fromRel] ?? MAX_FILE_LOC
+        if (loc > limit) {
+            violations.push(`[loc-ratchet] ${fromRel} has ${loc} LOC (limit ${limit})`)
+        }
+    }
     const specs = extractImports(source)
     const edges = []
 
