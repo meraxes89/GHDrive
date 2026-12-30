@@ -6,7 +6,7 @@ require (
 	github.com/charmbracelet/huh v1.0.1
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/spf13/cobra v1.10.2
-	github.com/spf13/pflag v1.0.9
+	github.com/spf13/pflag v1.1.0
 	github.com/zeebo/blake3 v0.3.0
 	golang.org/x/crypto v0.62.0
 	golang.org/x/sys v0.51.0
