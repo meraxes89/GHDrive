@@ -6,14 +6,12 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,26 +41,26 @@ type BuildMetadata struct {
 
 // Config configures the embedded GHDrive web GUI and RC adapter.
 type Config struct {
-	Addr             string        // Default "127.0.0.1:0"
-	User             string        // Default "ghdrive"
-	Pass             config.Secret // Auto-generated 24-byte base64url when empty
-	ReadWrite        bool          // Default true (opt-out via --read-only)
-	AllowLocalRoot   string        // Default "" (disabled)
-	DenyLocalDirs    []string      // Auto-populated with ConfigDir, StateDir, CacheDir
-	AllowHosts       []string      // Extra Host headers for reverse proxies
-	TLSCertFile      string        // Optional HTTPS cert
-	TLSKeyFile       string        // Optional HTTPS key
-	GUIPath          string        // Optional external dir or .zip overriding embedded dist.zip
-	CacheDir         string        // Staging temp dir for coalesced uploads
-	FrameCacheBytes  int64         // Default 64 MiB (zeroed on Close)
-	MaxUploadBytes   int64         // Default 2 GiB per uploaded file
-	CoalesceWindow   time.Duration // Default 300ms
-	MaxConcurrentJob int           // Default 2
-	MaxActiveServes  int           // Default 8
-	ServeIdleTTL     time.Duration // Default 5m
-	MaxZipEntries    int           // Default 10_000
-	MaxZipBytes      int64         // Default 10 GiB
-	SyncInterval     time.Duration // Default 0 (disabled)
+	Addr             string
+	User             string
+	Pass             config.Secret
+	ReadWrite        bool
+	AllowLocalRoot   string
+	DenyLocalDirs    []string
+	AllowHosts       []string
+	TLSCertFile      string
+	TLSKeyFile       string
+	GUIPath          string
+	CacheDir         string
+	FrameCacheBytes  int64
+	MaxUploadBytes   int64
+	CoalesceWindow   time.Duration
+	MaxConcurrentJob int
+	MaxActiveServes  int
+	ServeIdleTTL     time.Duration
+	MaxZipEntries    int
+	MaxZipBytes      int64
+	SyncInterval     time.Duration
 	Logger           *slog.Logger
 }
 
@@ -77,7 +75,8 @@ type Deps struct {
 	BuildInfo   BuildMetadata
 }
 
-// Server serves the embedded rclone-web SPA and RC JSON-RPC API on a single port.
+// Server is the thin HTTP host serving the embedded SPA, /rc/* adapter, and
+// native /api/* seam over a shared HTTP-free VaultService and EventBus.
 type Server struct {
 	cfg          Config
 	deps         Deps
@@ -85,20 +84,20 @@ type Server struct {
 	jail         *LocalJail
 	cache        *engine.FrameCache
 	jobs         *JobManager
+	bus          *EventBus
+	vault        *VaultService
+	rc           *rcAdapter
 	serves       *EphemeralServeManager
 	spa          http.Handler
 	cleanupSPA   func() error
 	allowedHosts map[string]struct{}
 	userSum      [32]byte
 	passSum      [32]byte
-	generatedPw  string // Only stored in memory for initial stderr display, never logged
+	generatedPw  string
 	tlsCfg       *tls.Config
-	mutateMu     sync.Mutex
 
 	mu        sync.Mutex
 	boundAddr string
-	aboutAt   time.Time
-	aboutUsed int64
 	httpSrv   *http.Server
 	coalescer *UploadCoalescer
 }
@@ -147,9 +146,7 @@ func NewServer(cfg Config, deps Deps) (*Server, error) {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 
-	// Refuse non-loopback bind without explicit credentials.
-	isLoopback := IsLoopbackAddr(cfg.Addr)
-	if !isLoopback && cfg.Pass.IsEmpty() {
+	if !IsLoopbackAddr(cfg.Addr) && cfg.Pass.IsEmpty() {
 		return nil, errors.New("gui: non-loopback --addr requires explicit credentials (--pass-file or GHDRIVE_SERVE_PASS)")
 	}
 
@@ -191,6 +188,7 @@ func NewServer(cfg Config, deps Deps) (*Server, error) {
 		return nil, err
 	}
 
+	bus := NewEventBus(defaultEventBufSize)
 	s := &Server{
 		cfg:          cfg,
 		deps:         deps,
@@ -198,6 +196,8 @@ func NewServer(cfg Config, deps Deps) (*Server, error) {
 		jail:         jail,
 		cache:        engine.NewFrameCache(cfg.FrameCacheBytes),
 		jobs:         NewJobManager(cfg.MaxConcurrentJob, DefaultMaxRetainedJobs, DefaultMaxTransferred),
+		bus:          bus,
+		vault:        newVaultService(cfg, deps, jail, bus),
 		spa:          NewSPAHandler(bundleFS),
 		cleanupSPA:   cleanup,
 		allowedHosts: serve.BuildHostAllowlist(cfg.Addr, cfg.AllowHosts),
@@ -206,13 +206,13 @@ func NewServer(cfg Config, deps Deps) (*Server, error) {
 		generatedPw:  genPw,
 		tlsCfg:       tlsCfg,
 	}
+	s.rc = newRCAdapter(s)
 	s.serves = NewEphemeralServeManager(s, cfg.MaxActiveServes, cfg.ServeIdleTTL)
 	s.coalescer = NewUploadCoalescer(s, cfg.CoalesceWindow)
 	return s, nil
 }
 
-// EphemeralPassword returns the auto-generated session password (empty if the
-// operator supplied explicit credentials).
+// EphemeralPassword returns the auto-generated session password (empty if explicit).
 func (s *Server) EphemeralPassword() string {
 	return s.generatedPw
 }
@@ -230,7 +230,6 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	addr := ln.Addr().String()
 	s.mu.Lock()
 	s.boundAddr = addr
-	// Ensure exact bound hostname is in allowlist.
 	if h, _, err := net.SplitHostPort(addr); err == nil {
 		h = strings.ToLower(strings.Trim(h, "[]"))
 		if h != "" && h != "0.0.0.0" && h != "::" {
@@ -255,7 +254,7 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 				case <-ctx.Done():
 					return
 				case <-t.C:
-					if err := s.deps.SyncGuarded(ctx); err != nil && ctx.Err() == nil {
+					if _, err := s.vault.Sync(ctx); err != nil && ctx.Err() == nil {
 						s.logger.Warn("gui background sync failed", "err", err)
 					}
 				}
@@ -271,8 +270,7 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	return addr, nil
 }
 
-// Shutdown gracefully stops the HTTP server, ephemeral serves, coalescer, and
-// background jobs, and zeroes FrameCache memory.
+// Shutdown gracefully stops the HTTP server, ephemeral serves, coalescer, and jobs.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	srv := s.httpSrv
@@ -300,11 +298,23 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return err
 }
 
-// Handler returns the root http.Handler (useful for httptest).
+// Handler returns the root http.Handler.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !serve.CheckHostAllowed(r.Host, s.allowedHosts) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if !serve.ConstantTimeBasicAuth(r, s.userSum, s.passSum) {
+				writeRCError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			serve.ApplySecurityHeaders(w, "")
+			if s.handleNativeRoute(w, r) {
+				return
+			}
+			writeRCError(w, http.StatusNotFound, "unknown API endpoint")
 			return
 		}
 		if r.Method == http.MethodPost {
@@ -321,35 +331,26 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) handleRCPost(w http.ResponseWriter, r *http.Request) {
-	// CSRF check: reject cross-site POSTs even with cached Basic Auth.
 	if sfs := strings.ToLower(r.Header.Get("Sec-Fetch-Site")); sfs == "cross-site" {
 		writeRCError(w, http.StatusForbidden, "cross-site request blocked")
 		return
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
-		want := s.requestOrigin(r)
-		if origin != want {
+		if origin != s.requestOrigin(r) {
 			writeRCError(w, http.StatusForbidden, "forbidden origin")
 			return
 		}
 	}
-
-	// Constant-time Basic Auth.
-	// Omit WWW-Authenticate on JSON RC endpoints so browsers show rclone-web's
-	// own login form error instead of popping a duplicate native Basic Auth dialog.
 	if !serve.ConstantTimeBasicAuth(r, s.userSum, s.passSum) {
 		writeRCError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-
 	serve.ApplySecurityHeaders(w, "")
 
 	callPath := strings.TrimPrefix(r.URL.Path, "/")
 	callPath = strings.TrimPrefix(callPath, "rc/")
-	// Normalize accidental double slashes.
 	callPath = strings.Trim(callPath, "/")
 
-	// Uploadfile streams multipart/form-data directly to disk.
 	if callPath == "operations/uploadfile" {
 		s.rcUploadFile(w, r)
 		return
@@ -360,7 +361,7 @@ func (s *Server) handleRCPost(w http.ResponseWriter, r *http.Request) {
 		writeRCError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.dispatchRC(w, r, callPath, params)
+	s.rc.dispatch(w, r, callPath, params)
 }
 
 func (s *Server) bindHost() string {
@@ -400,9 +401,7 @@ func (s *Server) requestOrigin(r *http.Request) string {
 }
 
 func (s *Server) invalidateAboutCache() {
-	s.mu.Lock()
-	s.aboutAt = time.Time{}
-	s.mu.Unlock()
+	s.vault.InvalidateAboutCache()
 }
 
 // IsLoopbackAddr reports whether addr binds strictly to a loopback host.
@@ -417,99 +416,4 @@ func IsLoopbackAddr(addr string) bool {
 	}
 	ip := net.ParseIP(h)
 	return ip != nil && ip.IsLoopback()
-}
-
-func parseRCParams(r *http.Request) (map[string]any, error) {
-	params := make(map[string]any)
-	for k, vals := range r.URL.Query() {
-		if len(vals) > 0 {
-			params[k] = vals[0]
-		}
-	}
-	if r.Body == nil || r.ContentLength == 0 {
-		return params, nil
-	}
-	ct := strings.ToLower(r.Header.Get("Content-Type"))
-	if strings.Contains(ct, "application/json") || ct == "" {
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxRCBodyBytes+1))
-		if err != nil {
-			return nil, fmt.Errorf("read request body: %w", err)
-		}
-		if len(body) > maxRCBodyBytes {
-			return nil, errors.New("request body exceeds 1 MiB limit")
-		}
-		trimmed := strings.TrimSpace(string(body))
-		if trimmed != "" {
-			var decoded map[string]any
-			if err := json.Unmarshal(body, &decoded); err != nil {
-				return nil, fmt.Errorf("invalid JSON body: %w", err)
-			}
-			for k, v := range decoded {
-				params[k] = v
-			}
-		}
-	}
-	return params, nil
-}
-
-func paramString(p map[string]any, key string) string {
-	v, ok := p[key]
-	if !ok || v == nil {
-		return ""
-	}
-	switch t := v.(type) {
-	case string:
-		return t
-	default:
-		return fmt.Sprintf("%v", t)
-	}
-}
-
-func paramBool(p map[string]any, key string) bool {
-	v, ok := p[key]
-	if !ok || v == nil {
-		return false
-	}
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		b, _ := strconv.ParseBool(t)
-		return b
-	default:
-		return false
-	}
-}
-
-func paramInt64(p map[string]any, key string) (int64, bool) {
-	v, ok := p[key]
-	if !ok || v == nil {
-		return 0, false
-	}
-	switch t := v.(type) {
-	case float64:
-		return int64(t), true
-	case int64:
-		return t, true
-	case int:
-		return int64(t), true
-	case string:
-		n, err := strconv.ParseInt(strings.TrimSpace(t), 10, 64)
-		return n, err == nil
-	default:
-		return 0, false
-	}
-}
-
-func writeRCJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeRCError(w http.ResponseWriter, status int, msg string) {
-	writeRCJSON(w, status, map[string]any{
-		"status": status,
-		"error":  msg,
-	})
 }

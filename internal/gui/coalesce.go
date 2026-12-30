@@ -180,8 +180,8 @@ func (c *UploadCoalescer) flushBatch(batch []*uploadRequest) {
 		return
 	}
 
-	c.server.mutateMu.Lock()
-	defer c.server.mutateMu.Unlock()
+	c.server.vault.mutateMu.Lock()
+	defer c.server.vault.mutateMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
