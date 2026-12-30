@@ -1,0 +1,99 @@
+package gui
+
+import (
+	"archive/zip"
+	"bytes"
+	_ "embed"
+	"fmt"
+	iofs "io/fs"
+	"net/http"
+	"os"
+	"path"
+	"strings"
+)
+
+//go:embed dist.zip
+var embeddedDistZip []byte
+
+//go:embed dist.tag
+var embeddedDistTag string
+
+// PinnedDistSHA256 is the verified SHA-256 digest of the vendored rclone-web v1.2.3 dist.zip.
+const PinnedDistSHA256 = "629dfafc7f6a478442fa1df1928b67881276ab74c1ba4027310f5dd8879d23a1"
+
+// EmbeddedGUIVersion returns the version string of the vendored rclone-web bundle.
+func EmbeddedGUIVersion() string {
+	return strings.TrimSpace(embeddedDistTag)
+}
+
+// OpenBundleFS opens either the embedded dist.zip (when overridePath is empty)
+// or an external directory / .zip archive for local UI iteration.
+func OpenBundleFS(overridePath string) (iofs.FS, func() error, error) {
+	noop := func() error { return nil }
+	if strings.TrimSpace(overridePath) == "" {
+		zr, err := zip.NewReader(bytes.NewReader(embeddedDistZip), int64(len(embeddedDistZip)))
+		if err != nil {
+			return nil, nil, fmt.Errorf("gui: open embedded dist.zip: %w", err)
+		}
+		if _, err := iofs.Stat(zr, "index.html"); err != nil {
+			return nil, nil, fmt.Errorf("gui: embedded dist.zip missing index.html: %w", err)
+		}
+		return zr, noop, nil
+	}
+
+	info, err := os.Stat(overridePath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("gui: stat --gui-path %q: %w", overridePath, err)
+	}
+	if info.IsDir() {
+		fsys := os.DirFS(overridePath)
+		if _, err := iofs.Stat(fsys, "index.html"); err != nil {
+			return nil, nil, fmt.Errorf("gui: directory %q missing index.html: %w", overridePath, err)
+		}
+		return fsys, noop, nil
+	}
+	if info.Mode().IsRegular() && strings.HasSuffix(strings.ToLower(overridePath), ".zip") {
+		zr, err := zip.OpenReader(overridePath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("gui: open zip %q: %w", overridePath, err)
+		}
+		if _, err := iofs.Stat(zr, "index.html"); err != nil {
+			_ = zr.Close()
+			return nil, nil, fmt.Errorf("gui: zip %q missing index.html: %w", overridePath, err)
+		}
+		return zr, zr.Close, nil
+	}
+	return nil, nil, fmt.Errorf("gui: --gui-path must be a directory or .zip file: %q", overridePath)
+}
+
+// NewSPAHandler returns an http.Handler that serves static bundle files and
+// falls back to index.html for client-side routes (e.g. /login, /remotes/*).
+func NewSPAHandler(srcFS iofs.FS) http.Handler {
+	fileServer := http.FileServer(http.FS(srcFS))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		clean := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if clean == "" || clean == "." {
+			clean = "index.html"
+		}
+		if info, err := iofs.Stat(srcFS, clean); err == nil && !info.IsDir() {
+			if strings.HasPrefix(clean, "assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+		// SPA fallback: serve index.html without mutating original request URL permanently.
+		r2 := r.Clone(r.Context())
+		u := *r.URL
+		u.Path = "/"
+		u.RawPath = ""
+		r2.URL = &u
+		w.Header().Set("Cache-Control", "no-cache")
+		fileServer.ServeHTTP(w, r2)
+	})
+}
