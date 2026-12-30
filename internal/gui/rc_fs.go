@@ -51,10 +51,10 @@ func (s *Server) dispatchRC(w http.ResponseWriter, r *http.Request, call string,
 			ver = "dev"
 		}
 		writeRCJSON(w, http.StatusOK, map[string]any{
-			"version":   "ghdrive-" + ver,
-			"goVersion": runtime.Version(),
-			"os":        runtime.GOOS,
-			"arch":      runtime.GOARCH,
+			"version":    "ghdrive-" + ver,
+			"goVersion":  runtime.Version(),
+			"os":         runtime.GOOS,
+			"arch":       runtime.GOARCH,
 			"decomposed": []int{0, 1, 0},
 		})
 		return
