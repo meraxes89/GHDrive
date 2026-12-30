@@ -72,8 +72,13 @@ func newCheckCmd(rc *rootContext) *cobra.Command {
 				NeedKey:    needKey,
 				ReadOnlyDB: !doSync,
 			}, func(app *App) error {
+				stdoutReport := matchFile == "-" || differFile == "-" || missingSrcFile == "-" || missingDstFile == "-" || combinedFile == "-"
+				ph := rc.startSilentJSONSafeProgress(stdoutReport)
 				if doSync {
-					if _, err := app.Manifest.SyncPull(cmd.Context()); err != nil {
+					if _, err := app.Manifest.SyncPullWithOptions(cmd.Context(), manifest.SyncOptions{
+						OnProgress: ph.OnSyncProgress,
+					}); err != nil {
+						ph.Close()
 						return err
 					}
 				}
@@ -83,6 +88,7 @@ func newCheckCmd(rc *rootContext) *cobra.Command {
 					if app.Keyring != nil {
 						ek, err := app.Keyring.Current()
 						if err != nil {
+							ph.Close()
 							return err
 						}
 						hashKey = ek.HashKey
@@ -90,15 +96,20 @@ func newCheckCmd(rc *rootContext) *cobra.Command {
 						// Offline mode: derive HashKey from cached vault_header_json + GHDRIVE_KEY.
 						rawVH, ok, gerr := app.Index.GetState(manifest.VaultHeaderStateKey)
 						if gerr != nil {
+							ph.Close()
 							return gerr
 						}
 						if !ok || rawVH == "" {
+							ph.Close()
 							return usageErr("offline vault header not cached yet; run once with --sync or use --fast / --size-only")
 						}
 						var vh manifest.VaultHeader
 						if err := json.Unmarshal([]byte(rawVH), &vh); err != nil {
+							ph.Close()
 							return usageErr("invalid cached vault header: %v (re-run with --sync)", err)
 						}
+						// Close progress temporarily if prompting for passphrase on TTY.
+						ph.Close()
 						pw, err := rc.acquirePassphrase(app.Config, false)
 						if err != nil {
 							return err
@@ -114,7 +125,12 @@ func newCheckCmd(rc *rootContext) *cobra.Command {
 							return err
 						}
 						hashKey = ek.HashKey
+						ph = rc.startSilentJSONSafeProgress(stdoutReport)
 					}
+				}
+
+				if mode == engine.CheckModeHash && rc.streams.IsTTYErr && !rc.gf.quiet && !rc.gf.jsonOut && !stdoutReport {
+					ph.renderer.Notify("Verifying via keyed BLAKE3 — use --fast for quick size+mtime check")
 				}
 
 				rep, err := engine.CheckDiff(cmd.Context(), app.Index, engine.CheckDiffOptions{
@@ -127,8 +143,11 @@ func newCheckCmd(rc *rootContext) *cobra.Command {
 					MtimeTolerance: mtimeTolerance,
 					HashKey:        hashKey,
 					FilterConfig:   fc,
+					PauseWait:      ph.pause.Wait,
+					OnProgress:     ph.OnProgress,
 					Logger:         rc.logger,
 				})
+				ph.Close()
 				if err != nil {
 					return err
 				}

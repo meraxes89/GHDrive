@@ -3,8 +3,10 @@ package cli
 import (
 	"os"
 	"sync"
+	"time"
 
 	"github.com/meraxes89/GHDrive/internal/engine"
+	"github.com/meraxes89/GHDrive/internal/manifest"
 	"github.com/meraxes89/GHDrive/internal/progress"
 )
 
@@ -130,6 +132,38 @@ func (h *transferProgressHandle) OnProgress(ev engine.ProgressEvent) {
 			})
 		}
 	}
+}
+
+func (h *transferProgressHandle) OnSyncProgress(p manifest.SyncProgress) {
+	if h == nil || h.jsonMode {
+		return
+	}
+	h.renderer.Update(progress.Snapshot{
+		Phase:      "sync",
+		BytesDone:  p.BytesDone,
+		BytesTotal: p.BytesTotal,
+		FilesDone:  p.Done,
+		FilesTotal: p.Total,
+		Message:    p.Message,
+		UpdatedAt:  time.Now(),
+	})
+}
+
+// startSilentJSONSafeProgress starts progress rendering ONLY when stdout purity
+// is preserved (never emits NDJSON progress on stdout; forces ModeOff under
+// --json, --quiet, --no-progress, or when forceOff is true).
+func (rc *rootContext) startSilentJSONSafeProgress(forceOff bool) *transferProgressHandle {
+	if forceOff || rc.gf.jsonOut || rc.gf.quiet || rc.gf.noProgress {
+		pause := progress.NewPauseGate()
+		return &transferProgressHandle{
+			renderer: progress.New(progress.Options{Mode: progress.ModeOff}),
+			pause:    pause,
+			jsonMode: true, // suppresses all output
+			streams:  rc.streams,
+			finish:   func() {},
+		}
+	}
+	return rc.startTransferProgress()
 }
 
 func (h *transferProgressHandle) Close() {

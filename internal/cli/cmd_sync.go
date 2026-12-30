@@ -19,7 +19,11 @@ func newSyncCmd(rc *rootContext) *cobra.Command {
 				NeedRemote: true,
 				NeedKey:    true,
 			}, func(app *App) error {
-				sr, err := app.SyncGuarded(cmd.Context(), recoverOutbox)
+				ph := rc.startSilentJSONSafeProgress(false)
+				sr, err := app.SyncGuardedWithOptions(cmd.Context(), recoverOutbox, manifest.SyncOptions{
+					OnProgress: ph.OnSyncProgress,
+				})
+				ph.Close()
 				if err != nil {
 					return err
 				}
@@ -29,6 +33,9 @@ func newSyncCmd(rc *rootContext) *cobra.Command {
 				}
 				fmt.Fprintf(rc.streams.Out, "Synced: snapshots=%d applied=%d pushed=%d quarantined=%d conflicts=%d\n",
 					sr.SnapshotsMerged, sr.EventsApplied, sr.EventsPushed, sr.Quarantined, len(sr.Conflicts))
+				if sr.EventsApplied >= 100 && rc.streams.IsTTYErr && !rc.gf.quiet {
+					fmt.Fprintf(rc.streams.Err, "Tip: run 'ghdrive compact' to collapse %d events into 1 snapshot for faster future syncs.\n", sr.EventsApplied)
+				}
 				for _, w := range sr.Warnings {
 					fmt.Fprintf(rc.streams.Err, "warning: %s\n", w)
 				}

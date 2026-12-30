@@ -62,7 +62,11 @@ func (a *App) Close() {
 
 // SyncGuarded runs S7's pull-before-outbox-flush protocol across all mutating commands.
 func (a *App) SyncGuarded(ctx context.Context, recoverOutbox bool) (manifest.SyncResult, error) {
-	sr, err := a.Manifest.SyncPull(ctx)
+	return a.SyncGuardedWithOptions(ctx, recoverOutbox, manifest.SyncOptions{})
+}
+
+func (a *App) SyncGuardedWithOptions(ctx context.Context, recoverOutbox bool, opts manifest.SyncOptions) (manifest.SyncResult, error) {
+	sr, err := a.Manifest.SyncPullWithOptions(ctx, opts)
 	if err != nil {
 		return sr, err
 	}
