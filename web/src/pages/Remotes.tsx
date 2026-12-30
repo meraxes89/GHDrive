@@ -10,12 +10,12 @@ import {
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { PageContent } from '@/components/PageContent'
-import { PageHeader } from '@/components/PageHeader'
-import { PageWrapper } from '@/components/PageWrapper'
-import { RefreshButton } from '@/components/RefreshButton'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { PageContent } from '@shared/layout/PageContent'
+import { PageHeader } from '@shared/layout/PageHeader'
+import { PageWrapper } from '@shared/layout/PageWrapper'
+import { RefreshButton } from '@shared/layout/RefreshButton'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@shared/ui/alert'
+import { Button } from '@shared/ui/button'
 import {
     Empty,
     EmptyContent,
@@ -23,9 +23,9 @@ import {
     EmptyHeader,
     EmptyMedia,
     EmptyTitle,
-} from '@/components/ui/empty'
-import { Input } from '@/components/ui/input'
-import { Spinner } from '@/components/ui/spinner'
+} from '@shared/ui/empty'
+import { Input } from '@shared/ui/input'
+import { Spinner } from '@shared/ui/spinner'
 import {
     Table,
     TableBody,
@@ -33,11 +33,11 @@ import {
     TableHead,
     TableHeader,
     TableRow,
-} from '@/components/ui/table'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { useT } from '@/lib/i18n'
+} from '@shared/ui/table'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
+import { useT } from '@shared/lib/i18n'
 import { useStore } from '@/lib/store'
-import { cn } from '@/lib/ui'
+import { cn } from '@shared/lib/ui'
 import rclone from '@/rclone/client'
 import { fetchRemotesList, fetchRemoteUsage, supportsAbout, type UsageStatus } from '@/rclone/usage'
 

@@ -6,7 +6,7 @@ import {
     OptionField,
     type OptionFieldOption,
 } from '@/components/OptionField'
-import { Button } from '@/components/ui/button'
+import { Button } from '@shared/ui/button'
 import {
     Card,
     CardAction,
@@ -14,9 +14,9 @@ import {
     CardDescription,
     CardHeader,
     CardTitle,
-} from '@/components/ui/card'
-import { FieldGroup } from '@/components/ui/field'
-import { useT } from '@/lib/i18n'
+} from '@shared/ui/card'
+import { FieldGroup } from '@shared/ui/field'
+import { useT } from '@shared/lib/i18n'
 
 function upsertEditedValue(
     previous: Record<string, unknown>,

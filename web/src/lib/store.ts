@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import type { Language } from '@/lib/i18n'
+import { type Language, setActiveLanguage } from '@shared/lib/i18n'
 import { clearPersistedQueryCache } from '@/lib/query'
 
 type Store = {
@@ -52,10 +52,17 @@ export const useStore = create<Store>()(
 )
 
 if (useStore.persist.hasHydrated()) {
+    setActiveLanguage(useStore.getState().language)
     useStore.setState({ hasHydrated: true })
 }
 useStore.persist.onFinishHydration(() => {
+    setActiveLanguage(useStore.getState().language)
     useStore.setState({ hasHydrated: true })
+})
+useStore.subscribe((state, prev) => {
+    if (state.language !== prev.language) {
+        setActiveLanguage(state.language)
+    }
 })
 
 export function clearAuthSession() {

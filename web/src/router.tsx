@@ -1,5 +1,5 @@
 import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom'
-import { Spinner } from '@/components/ui/spinner'
+import { Spinner } from '@shared/ui/spinner'
 import { useStore } from '@/lib/store'
 import { DashboardPage } from '@/pages/Dashboard'
 import { LoginPage } from '@/pages/Login'

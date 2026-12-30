@@ -1,7 +1,7 @@
 import { CheckCircle2Icon, RefreshCwIcon, XCircleIcon } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Badge } from '@shared/ui/badge'
+import { Button } from '@shared/ui/button'
 import {
     Table,
     TableBody,
@@ -9,12 +9,12 @@ import {
     TableHead,
     TableHeader,
     TableRow,
-} from '@/components/ui/table'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { formatBytes } from '@/lib/format'
-import type { TranslationKey } from '@/lib/i18n'
-import { useT } from '@/lib/i18n'
-import { cn } from '@/lib/ui'
+} from '@shared/ui/table'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
+import { formatBytes } from '@shared/lib/format'
+import type { TranslationKey } from '@shared/lib/i18n'
+import { useT } from '@shared/lib/i18n'
+import { cn } from '@shared/lib/ui'
 import type { JobRow } from '@/rclone/jobs'
 
 function getTransferredLabel(job: JobRow) {

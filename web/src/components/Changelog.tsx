@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRightIcon, InfoIcon } from 'lucide-react'
 import { Fragment, type ReactNode, useMemo } from 'react'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@shared/ui/card'
 import {
     Empty,
     EmptyContent,
@@ -9,10 +9,10 @@ import {
     EmptyHeader,
     EmptyMedia,
     EmptyTitle,
-} from '@/components/ui/empty'
-import { Spinner } from '@/components/ui/spinner'
-import { useT } from '@/lib/i18n'
-import { cn } from '@/lib/ui'
+} from '@shared/ui/empty'
+import { Spinner } from '@shared/ui/spinner'
+import { useT } from '@shared/lib/i18n'
+import { cn } from '@shared/lib/ui'
 import rclone from '@/rclone/client'
 
 const CHANGELOG_SOURCE_URL =

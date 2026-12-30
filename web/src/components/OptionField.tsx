@@ -1,13 +1,13 @@
 import { useId, useMemo } from 'react'
-import { Checkbox } from '@/components/ui/checkbox'
+import { Checkbox } from '@shared/ui/checkbox'
 import {
     Field,
     FieldContent,
     FieldDescription,
     FieldLabel,
     FieldTitle,
-} from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+} from '@shared/ui/field'
+import { Input } from '@shared/ui/input'
 
 export type OptionFieldOption = {
     Name: string

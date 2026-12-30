@@ -4,12 +4,12 @@ import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { composeFs, toRecord } from '@/components/OptionField'
 import { OptionGroupCard } from '@/components/OptionGroupCard'
-import { PageContent } from '@/components/PageContent'
-import { PageHeader } from '@/components/PageHeader'
-import { PageWrapper } from '@/components/PageWrapper'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { PageContent } from '@shared/layout/PageContent'
+import { PageHeader } from '@shared/layout/PageHeader'
+import { PageWrapper } from '@shared/layout/PageWrapper'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@shared/ui/alert'
+import { Button } from '@shared/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@shared/ui/card'
 import {
     Combobox,
     ComboboxContent,
@@ -17,11 +17,11 @@ import {
     ComboboxInput,
     ComboboxItem,
     ComboboxList,
-} from '@/components/ui/combobox'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { Spinner } from '@/components/ui/spinner'
-import { useT } from '@/lib/i18n'
+} from '@shared/ui/combobox'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@shared/ui/field'
+import { Input } from '@shared/ui/input'
+import { Spinner } from '@shared/ui/spinner'
+import { useT } from '@shared/lib/i18n'
 import rclone from '@/rclone/client'
 
 export function MountsNewPage() {

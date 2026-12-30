@@ -12,10 +12,10 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { PageContent } from '@/components/PageContent'
-import { PageHeader } from '@/components/PageHeader'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { PageContent } from '@shared/layout/PageContent'
+import { PageHeader } from '@shared/layout/PageHeader'
+import { Button } from '@shared/ui/button'
+import { Input } from '@shared/ui/input'
 import {
     Select,
     SelectContent,
@@ -23,11 +23,11 @@ import {
     SelectItem,
     SelectTrigger,
     SelectValue,
-} from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
-import { Spinner } from '@/components/ui/spinner'
-import { Textarea } from '@/components/ui/textarea'
-import { t as tFn, useT } from '@/lib/i18n'
+} from '@shared/ui/select'
+import { Separator } from '@shared/ui/separator'
+import { Spinner } from '@shared/ui/spinner'
+import { Textarea } from '@shared/ui/textarea'
+import { t as tFn, useT } from '@shared/lib/i18n'
 import rclone, { rcloneUploadFile } from '@/rclone/client'
 
 function normalizeConfigPath(path: string) {

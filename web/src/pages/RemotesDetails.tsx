@@ -36,18 +36,18 @@ import {
     useSearchParams,
 } from 'react-router-dom'
 import { toast } from 'sonner'
-import { PageContent } from '@/components/PageContent'
-import { RefreshButton } from '@/components/RefreshButton'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { PageContent } from '@shared/layout/PageContent'
+import { RefreshButton } from '@shared/layout/RefreshButton'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@shared/ui/alert'
 import {
     Breadcrumb,
     BreadcrumbItem,
     BreadcrumbList,
     BreadcrumbPage,
     BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+} from '@shared/ui/breadcrumb'
+import { Button } from '@shared/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@shared/ui/card'
 import {
     Empty,
     EmptyContent,
@@ -55,15 +55,15 @@ import {
     EmptyHeader,
     EmptyMedia,
     EmptyTitle,
-} from '@/components/ui/empty'
+} from '@shared/ui/empty'
 import {
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
     InputGroupInput,
-} from '@/components/ui/input-group'
-import { Progress } from '@/components/ui/progress'
-import { Spinner } from '@/components/ui/spinner'
+} from '@shared/ui/input-group'
+import { Progress } from '@shared/ui/progress'
+import { Spinner } from '@shared/ui/spinner'
 import {
     Table,
     TableBody,
@@ -71,12 +71,12 @@ import {
     TableHead,
     TableHeader,
     TableRow,
-} from '@/components/ui/table'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { formatBytes } from '@/lib/format'
-import { useT } from '@/lib/i18n'
+} from '@shared/ui/table'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
+import { formatBytes } from '@shared/lib/format'
+import { useT } from '@shared/lib/i18n'
 import { useStore } from '@/lib/store'
-import { cn } from '@/lib/ui'
+import { cn } from '@shared/lib/ui'
 import rclone, { rcloneAsync } from '@/rclone/client'
 import { fetchLocalUsage, fetchRemotesList, fetchRemoteUsage } from '@/rclone/usage'
 

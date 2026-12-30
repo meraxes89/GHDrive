@@ -1,4 +1,4 @@
-import { formatBytes } from '@/lib/format'
+import { formatBytes } from '@shared/lib/format'
 import rclone from '@/rclone/client'
 
 export type RemoteUsage = {

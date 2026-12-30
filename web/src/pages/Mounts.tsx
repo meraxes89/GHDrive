@@ -2,13 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { HardDriveIcon, PlusIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { PageContent } from '@/components/PageContent'
-import { PageHeader } from '@/components/PageHeader'
-import { PageWrapper } from '@/components/PageWrapper'
-import { RefreshButton } from '@/components/RefreshButton'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { PageContent } from '@shared/layout/PageContent'
+import { PageHeader } from '@shared/layout/PageHeader'
+import { PageWrapper } from '@shared/layout/PageWrapper'
+import { RefreshButton } from '@shared/layout/RefreshButton'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@shared/ui/alert'
+import { Button } from '@shared/ui/button'
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@shared/ui/card'
 import {
     Empty,
     EmptyContent,
@@ -16,10 +16,10 @@ import {
     EmptyHeader,
     EmptyMedia,
     EmptyTitle,
-} from '@/components/ui/empty'
-import { Spinner } from '@/components/ui/spinner'
-import { formatTime } from '@/lib/format'
-import { useT } from '@/lib/i18n'
+} from '@shared/ui/empty'
+import { Spinner } from '@shared/ui/spinner'
+import { formatTime } from '@shared/lib/format'
+import { useT } from '@shared/lib/i18n'
 import rclone from '@/rclone/client'
 import { getRemoteName } from '@/rclone/utils'
 
