@@ -60,11 +60,9 @@ export const explorerCommands: Record<ExplorerCommandId, ExplorerCommand> = {
     downloadZip: {
         id: 'downloadZip',
         requiresWrite: false,
-        supportsMulti: true,
-        isEnabled: (ctx) => ctx.items.length >= 1 && ctx.supportsBatch,
-        run: (ctx) => {
-            if (ctx.items.length === 1) ctx.download(ctx.items[0])
-        },
+        supportsMulti: false,
+        isEnabled: (ctx) => ctx.items.length === 1 && ctx.supportsBatch,
+        run: (ctx) => ctx.download(ctx.items[0]),
     },
     rename: {
         id: 'rename',

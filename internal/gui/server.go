@@ -100,6 +100,8 @@ type Server struct {
 	boundAddr string
 	httpSrv   *http.Server
 	coalescer *UploadCoalescer
+	runCtx    context.Context
+	runCancel context.CancelFunc
 }
 
 // NewServer validates configuration and initializes all GUI subsystems.
@@ -189,13 +191,16 @@ func NewServer(cfg Config, deps Deps) (*Server, error) {
 	}
 
 	bus := NewEventBus(defaultEventBufSize)
+	runCtx, runCancel := context.WithCancel(context.Background())
+	jobs := NewJobManager(cfg.MaxConcurrentJob, DefaultMaxRetainedJobs, DefaultMaxTransferred)
+	jobs.SetEventBus(bus)
 	s := &Server{
 		cfg:          cfg,
 		deps:         deps,
 		logger:       cfg.Logger,
 		jail:         jail,
 		cache:        engine.NewFrameCache(cfg.FrameCacheBytes),
-		jobs:         NewJobManager(cfg.MaxConcurrentJob, DefaultMaxRetainedJobs, DefaultMaxTransferred),
+		jobs:         jobs,
 		bus:          bus,
 		vault:        newVaultService(cfg, deps, jail, bus),
 		spa:          NewSPAHandler(bundleFS),
@@ -205,6 +210,8 @@ func NewServer(cfg Config, deps Deps) (*Server, error) {
 		passSum:      sha256.Sum256([]byte(passStr)),
 		generatedPw:  genPw,
 		tlsCfg:       tlsCfg,
+		runCtx:       runCtx,
+		runCancel:    runCancel,
 	}
 	s.rc = newRCAdapter(s)
 	s.serves = NewEphemeralServeManager(s, cfg.MaxActiveServes, cfg.ServeIdleTTL)
@@ -270,8 +277,17 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	return addr, nil
 }
 
-// Shutdown gracefully stops the HTTP server, ephemeral serves, coalescer, and jobs.
+// Shutdown gracefully stops the HTTP server, SSE streams, ephemeral serves, coalescer, and jobs.
 func (s *Server) Shutdown(ctx context.Context) error {
+	// Close EventBus and cancel server-lifetime job context BEFORE httpSrv.Shutdown
+	// so active SSE /api/events handlers exit immediately instead of blocking until ctx expires.
+	if s.bus != nil {
+		s.bus.Close()
+	}
+	if s.runCancel != nil {
+		s.runCancel()
+	}
+
 	s.mu.Lock()
 	srv := s.httpSrv
 	s.mu.Unlock()
@@ -298,6 +314,23 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return err
 }
 
+func (s *Server) jobContext() context.Context {
+	if s.runCtx != nil {
+		return s.runCtx
+	}
+	return context.Background()
+}
+
+func (s *Server) checkSameOrigin(r *http.Request) bool {
+	if sfs := strings.ToLower(r.Header.Get("Sec-Fetch-Site")); sfs == "cross-site" {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && origin != s.requestOrigin(r) {
+		return false
+	}
+	return true
+}
+
 // Handler returns the root http.Handler.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -306,6 +339,10 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if !s.checkSameOrigin(r) {
+				writeRCError(w, http.StatusForbidden, "forbidden origin")
+				return
+			}
 			if !serve.ConstantTimeBasicAuth(r, s.userSum, s.passSum) {
 				writeRCError(w, http.StatusUnauthorized, "unauthorized")
 				return
@@ -331,15 +368,9 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) handleRCPost(w http.ResponseWriter, r *http.Request) {
-	if sfs := strings.ToLower(r.Header.Get("Sec-Fetch-Site")); sfs == "cross-site" {
-		writeRCError(w, http.StatusForbidden, "cross-site request blocked")
+	if !s.checkSameOrigin(r) {
+		writeRCError(w, http.StatusForbidden, "forbidden origin")
 		return
-	}
-	if origin := r.Header.Get("Origin"); origin != "" {
-		if origin != s.requestOrigin(r) {
-			writeRCError(w, http.StatusForbidden, "forbidden origin")
-			return
-		}
 	}
 	if !serve.ConstantTimeBasicAuth(r, s.userSum, s.passSum) {
 		writeRCError(w, http.StatusUnauthorized, "unauthorized")

@@ -198,7 +198,9 @@ func (c *UploadCoalescer) flushBatch(batch []*uploadRequest) {
 	if err == nil && len(res.Errors) > 0 {
 		err = fmt.Errorf("upload failed for %d file(s): %s", len(res.Errors), res.Errors[0].Error())
 	}
+	paths := make([]string, 0, len(staged))
 	for _, req := range staged {
+		paths = append(paths, req.logicalPath)
 		c.server.jobs.RecordTransferred(TransferredItem{
 			Name:  req.logicalPath,
 			Size:  req.size,
@@ -207,6 +209,9 @@ func (c *UploadCoalescer) flushBatch(batch []*uploadRequest) {
 			Error: errString(err),
 		})
 		req.done <- err
+	}
+	if err == nil && c.server.bus != nil && len(paths) > 0 {
+		c.server.bus.Publish(EventVaultMutated, map[string]any{"paths": paths})
 	}
 }
 

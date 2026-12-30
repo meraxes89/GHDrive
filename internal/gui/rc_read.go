@@ -238,7 +238,7 @@ func rcTransferred(s *Server, w http.ResponseWriter, _ *http.Request, _ map[stri
 
 func rcSync(s *Server, w http.ResponseWriter, r *http.Request, params map[string]any) {
 	if paramBool(params, "_async") {
-		id, err := s.jobs.Start(r.Context(), func(ctx context.Context, _ int64, _ string, _ func(progress.Snapshot, []progress.ActiveItem)) (map[string]any, error) {
+		id, err := s.jobs.Start(s.jobContext(), func(ctx context.Context, _ int64, _ string, _ func(progress.Snapshot, []progress.ActiveItem)) (map[string]any, error) {
 			synced, err := s.vault.Sync(ctx)
 			return map[string]any{"synced": synced}, err
 		})

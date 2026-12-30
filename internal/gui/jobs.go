@@ -100,7 +100,15 @@ type JobManager struct {
 	jobs          map[int64]*jobRecord
 	order         []int64
 	transferred   []TransferredItem
+	bus           *EventBus
 	wg            sync.WaitGroup
+}
+
+// SetEventBus attaches an EventBus so job lifecycle transitions publish EventJobUpdated.
+func (jm *JobManager) SetEventBus(bus *EventBus) {
+	jm.mu.Lock()
+	jm.bus = bus
+	jm.mu.Unlock()
 }
 
 // NewJobManager constructs a bounded JobManager.
@@ -145,17 +153,21 @@ func (jm *JobManager) Start(parentCtx context.Context, fn func(ctx context.Conte
 	jm.order = append(jm.order, id)
 	jm.activeCount++
 	jm.evictLocked()
+	bus := jm.bus
 	jm.wg.Add(1)
 	jm.mu.Unlock()
+	if bus != nil {
+		bus.Publish(EventJobUpdated, map[string]any{"id": id, "group": group, "finished": false})
+	}
 
 	report := func(snap progress.Snapshot, items []progress.ActiveItem) {
 		jm.mu.Lock()
-		defer jm.mu.Unlock()
 		now := time.Now().UTC()
 		rec.tracker.Update(snap, now)
 		for _, it := range items {
 			rec.tracker.SetItem(it, now)
 		}
+		jm.mu.Unlock()
 	}
 
 	go func() {
@@ -175,7 +187,13 @@ func (jm *JobManager) Start(parentCtx context.Context, fn func(ctx context.Conte
 		if jm.activeCount > 0 {
 			jm.activeCount--
 		}
+		doneBus := jm.bus
+		success := rec.success
+		errMsg := rec.errMsg
 		jm.mu.Unlock()
+		if doneBus != nil {
+			doneBus.Publish(EventJobUpdated, map[string]any{"id": id, "group": group, "finished": true, "success": success, "error": errMsg})
+		}
 	}()
 
 	return id, nil

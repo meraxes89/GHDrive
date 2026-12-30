@@ -30,6 +30,7 @@ const defaultEventBufSize = 64
 // oldest buffered event rather than stalling producers.
 type EventBus struct {
 	mu      sync.Mutex
+	closed  bool
 	nextSeq uint64
 	nextSub uint64
 	bufSize int
@@ -47,12 +48,35 @@ func NewEventBus(bufSize int) *EventBus {
 	}
 }
 
+// Close closes all active subscriber channels and rejects future subscriptions.
+// It is idempotent and safe to call concurrently with Publish and Subscribe.
+func (b *EventBus) Close() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	b.closed = true
+	for id, ch := range b.subs {
+		delete(b.subs, id)
+		close(ch)
+	}
+	b.mu.Unlock()
+}
+
 // Publish broadcasts an event to all current subscribers without blocking.
 func (b *EventBus) Publish(kind EventKind, payload any) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
 	b.nextSeq++
 	ev := DomainEvent{
 		Seq:     b.nextSeq,
@@ -78,14 +102,23 @@ func (b *EventBus) Publish(kind EventKind, payload any) {
 	b.mu.Unlock()
 }
 
-// Subscribe returns a receive-only channel that closes when ctx is done.
+// Subscribe returns a receive-only channel that closes when ctx is done or Close is called.
 func (b *EventBus) Subscribe(ctx context.Context) <-chan DomainEvent {
 	ch := make(chan DomainEvent, b.bufSize)
 	if b == nil {
 		close(ch)
 		return ch
 	}
+	if ctx.Err() != nil {
+		close(ch)
+		return ch
+	}
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		close(ch)
+		return ch
+	}
 	b.nextSub++
 	id := b.nextSub
 	b.subs[id] = ch

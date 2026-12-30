@@ -113,7 +113,7 @@ func rcMoveFile(s *Server, w http.ResponseWriter, r *http.Request, params map[st
 		return
 	}
 	if paramBool(params, "_async") {
-		id, err := s.jobs.Start(r.Context(), func(ctx context.Context, _ int64, _ string, _ func(progress.Snapshot, []progress.ActiveItem)) (map[string]any, error) {
+		id, err := s.jobs.Start(s.jobContext(), func(ctx context.Context, _ int64, _ string, _ func(progress.Snapshot, []progress.ActiveItem)) (map[string]any, error) {
 			return map[string]any{"moved": true}, s.vault.MoveFile(ctx, src.Path, dst.Path)
 		})
 		if err != nil {
@@ -153,7 +153,7 @@ func rcCopyFile(s *Server, w http.ResponseWriter, r *http.Request, params map[st
 		return
 	}
 	if paramBool(params, "_async") {
-		id, err := s.jobs.Start(r.Context(), func(ctx context.Context, _ int64, _ string, _ func(progress.Snapshot, []progress.ActiveItem)) (map[string]any, error) {
+		id, err := s.jobs.Start(s.jobContext(), func(ctx context.Context, _ int64, _ string, _ func(progress.Snapshot, []progress.ActiveItem)) (map[string]any, error) {
 			return map[string]any{"copied": true}, s.vault.CopyFile(ctx, src.Path, dst.Path)
 		})
 		if err != nil {
@@ -188,7 +188,7 @@ func rcSyncTransfer(s *Server, w http.ResponseWriter, r *http.Request, params ma
 		return s.vault.SyncTransfer(ctx, src, dst, isMove, report)
 	}
 	if paramBool(params, "_async") {
-		id, err := s.jobs.Start(r.Context(), run)
+		id, err := s.jobs.Start(s.jobContext(), run)
 		if err != nil {
 			writeRCError(w, http.StatusTooManyRequests, err.Error())
 			return
