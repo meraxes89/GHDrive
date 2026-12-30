@@ -4,7 +4,11 @@
     "compilerOptions": {
         "baseUrl": ".",
         "paths": {
-            "@/*": ["./src/*"]
+            "@/*": ["./src/*"],
+            "@app/*": ["./src/app/*"],
+            "@features/*": ["./src/features/*"],
+            "@api/*": ["./src/api/*"],
+            "@shared/*": ["./src/shared/*"]
         }
     }
 }

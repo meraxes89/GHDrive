@@ -78,12 +78,43 @@ export default defineConfig({
     //         },
     //     },
     // },
+    base: '/',
     resolve: {
         alias: {
             '@': path.resolve(__dirname, './src'),
+            '@app': path.resolve(__dirname, './src/app'),
+            '@features': path.resolve(__dirname, './src/features'),
+            '@api': path.resolve(__dirname, './src/api'),
+            '@shared': path.resolve(__dirname, './src/shared'),
         },
     },
     build: {
+        sourcemap: false,
         chunkSizeWarningLimit: 1000,
+        rollupOptions: {
+            output: {
+                manualChunks(id) {
+                    const normalized = id.replace(/\\/g, '/')
+                    if (normalized.includes('/node_modules/')) {
+                        if (
+                            /\/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(
+                                normalized
+                            )
+                        ) {
+                            return 'vendor-react'
+                        }
+                        if (normalized.includes('/node_modules/@tanstack/')) {
+                            return 'vendor-query'
+                        }
+                        if (
+                            /\/node_modules\/(@base-ui|lucide-react|sonner)\//.test(normalized)
+                        ) {
+                            return 'vendor-ui'
+                        }
+                    }
+                    return undefined
+                },
+            },
+        },
     },
 })
