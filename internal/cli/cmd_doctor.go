@@ -28,13 +28,13 @@ func newDoctorCmd(rc *rootContext) *cobra.Command {
 					"cache_dir": app.CacheDir,
 				}
 				if app.Index != nil {
-					if pending, err := app.Index.HasPendingOutbox(); err == nil {
+					if pending, err := app.Index.Outbox().HasPending(); err == nil {
 						report["pending_outbox"] = pending
 					}
-					if q, err := app.Index.ListQuarantined(); err == nil {
+					if q, err := app.Index.Quarantine().List(); err == nil {
 						report["quarantined_events"] = len(q)
 					}
-					if c, err := app.Index.ValidateTreeConflicts(); err == nil {
+					if c, err := app.Index.Entries().ValidateTreeConflicts(); err == nil {
 						report["tree_conflicts"] = len(c)
 					}
 					if vid, ok, err := app.Index.GetState("vault_id"); err == nil && ok {

@@ -80,7 +80,7 @@ func newCompactCmd(rc *rootContext) *cobra.Command {
 					floor = manifest.HLC{WallMS: t.UnixMilli()}
 				}
 				if rc.gf.dryRun {
-					entries, err := app.Index.ListAllEntries(true)
+					entries, err := app.Index.Entries().ListAll(true)
 					if err != nil {
 						return err
 					}
@@ -127,7 +127,7 @@ func newRebuildIndexCmd(rc *rootContext) *cobra.Command {
 				NeedRemote: true,
 				NeedKey:    true,
 			}, func(app *App) error {
-				pending, err := app.Index.HasPendingOutbox()
+				pending, err := app.Index.Outbox().HasPending()
 				if err != nil {
 					return err
 				}

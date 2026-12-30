@@ -193,11 +193,11 @@ func TestIndexSpecialCharsAndCaseSensitiveListDir(t *testing.T) {
 		t.Fatalf("ApplyEvent: %v", err)
 	}
 
-	got, err := idx.ListDir("100%_dir")
+	got, err := idx.Entries().ListDir("100%_dir")
 	if err != nil || len(got) != 1 || got[0].Path != "100%_dir/a_b.txt" {
 		t.Fatalf("ListDir with %% wildcard returned %+v err=%v", got, err)
 	}
-	docs, err := idx.ListDir("docs")
+	docs, err := idx.Entries().ListDir("docs")
 	if err != nil || len(docs) != 1 || docs[0].Path != "docs/other.txt" {
 		t.Fatalf("case-sensitive ListDir returned %+v err=%v", docs, err)
 	}
@@ -269,15 +269,15 @@ func TestSyncCommitAndCompactEndToEnd(t *testing.T) {
 	if res.SnapshotsMerged != 1 {
 		t.Fatalf("expected 1 snapshot merged, got %d", res.SnapshotsMerged)
 	}
-	e, ok, err := idxB.GetEntry("notes/hello.txt")
+	e, ok, err := idxB.Entries().Get("notes/hello.txt")
 	if err != nil || !ok || e.Size != 42 {
 		t.Fatalf("Device B missing notes/hello.txt: ok=%v e=%+v err=%v", ok, e, err)
 	}
-	locs, err := idxB.GetBlobLocations(id)
+	locs, err := idxB.Entries().GetBlobLocations(id)
 	if err != nil || len(locs) != 1 || locs[0].ReleaseTag != "vol-devA-00001" {
 		t.Fatalf("Device B blob locations mismatch: %+v err=%v", locs, err)
 	}
-	if referenced, _ := idxB.IsBlobReferenced(id); !referenced {
+	if referenced, _ := idxB.Entries().IsBlobReferenced(id); !referenced {
 		t.Fatalf("expected entry_blob_refs to mark blob as referenced")
 	}
 }

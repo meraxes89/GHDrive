@@ -101,7 +101,7 @@ func CheckDiff(ctx context.Context, idx *manifest.Index, opts CheckDiffOptions) 
 	}
 	rep.Errors = append(rep.Errors, scan.Errors...)
 
-	allRemote, err := idx.ListAllEntries(false)
+	allRemote, err := idx.Entries().ListAll(false)
 	if err != nil {
 		return rep, err
 	}

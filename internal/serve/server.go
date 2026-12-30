@@ -281,9 +281,9 @@ func (s *Server) listChildren(logicalDir string) ([]dirItem, error) {
 	var entries []manifest.FileEntry
 	var err error
 	if logicalDir == "" {
-		entries, err = s.idx.ListAllEntries(false)
+		entries, err = s.idx.Entries().ListAll(false)
 	} else {
-		entries, err = s.idx.ListLiveChildren(logicalDir)
+		entries, err = s.idx.Entries().ListLiveChildren(logicalDir)
 	}
 	if err != nil {
 		return nil, err

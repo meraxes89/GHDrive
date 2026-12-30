@@ -24,7 +24,7 @@ func (e *Engine) outboxGuardedSync(ctx context.Context, recoverOutbox bool) (man
 		return res, err
 	}
 
-	pending, err := e.deps.Manifest.Index.ListOutbox()
+	pending, err := e.deps.Manifest.Index.Outbox().List()
 	if err != nil {
 		return res, err
 	}
@@ -49,7 +49,7 @@ func (e *Engine) outboxGuardedSync(ctx context.Context, recoverOutbox bool) (man
 				continue
 			}
 			for _, ref := range op.Refs {
-				locs, lerr := e.deps.Manifest.Index.GetBlobLocations(ref.BlobID)
+				locs, lerr := e.deps.Manifest.Index.Entries().GetBlobLocations(ref.BlobID)
 				if lerr != nil {
 					return res, lerr
 				}

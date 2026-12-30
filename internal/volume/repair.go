@@ -25,7 +25,7 @@ func RepairMissingLocations(ctx context.Context, mgr *manifest.Manager) (RepairR
 		return res, err
 	}
 
-	live, err := mgr.Index.ListAllEntries(false)
+	live, err := mgr.Index.Entries().ListAll(false)
 	if err != nil {
 		return res, err
 	}
@@ -35,7 +35,7 @@ func RepairMissingLocations(ctx context.Context, mgr *manifest.Manager) (RepairR
 			continue
 		}
 		for _, r := range e.Refs {
-			locs, err := mgr.Index.GetBlobLocations(r.BlobID)
+			locs, err := mgr.Index.Entries().GetBlobLocations(r.BlobID)
 			if err != nil {
 				return res, err
 			}

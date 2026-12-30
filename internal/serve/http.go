@@ -44,7 +44,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Check if logical path is a file.
 	if logical != "" {
-		ent, exists, err := s.idx.GetEntry(logical)
+		ent, exists, err := s.idx.Entries().Get(logical)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -68,7 +68,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(items) == 0 && logical != "" {
 		// Distinguish empty explicit dir vs non-existent path.
-		ent, exists, err := s.idx.GetEntry(logical)
+		ent, exists, err := s.idx.Entries().Get(logical)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return

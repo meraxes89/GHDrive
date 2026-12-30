@@ -68,7 +68,7 @@ func (s *Server) handlePropfind(w http.ResponseWriter, r *http.Request) {
 
 	// Check if target is a file.
 	if logical != "" {
-		ent, exists, err := s.idx.GetEntry(logical)
+		ent, exists, err := s.idx.Entries().Get(logical)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -90,7 +90,7 @@ func (s *Server) handlePropfind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(items) == 0 && logical != "" {
-		ent, exists, err := s.idx.GetEntry(logical)
+		ent, exists, err := s.idx.Entries().Get(logical)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return

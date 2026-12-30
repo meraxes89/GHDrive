@@ -160,7 +160,7 @@ func TestMultiDevice_ConcurrentSyncCompactGC(t *testing.T) {
 	}
 	for _, d := range []*device{devA, devB} {
 		for _, want := range []string{"shared.txt", "empty.bin", "big.bin", "onlyA.txt", "onlyB.txt"} {
-			if ent, ok, err := d.idx.GetEntry(want); err != nil || !ok || ent.Kind != manifest.KindFile {
+			if ent, ok, err := d.idx.Entries().Get(want); err != nil || !ok || ent.Kind != manifest.KindFile {
 				t.Fatalf("device %s missing converged entry %s (ok=%v err=%v)", d.id, want, ok, err)
 			}
 		}

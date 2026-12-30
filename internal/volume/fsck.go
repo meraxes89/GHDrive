@@ -87,7 +87,7 @@ func RunAudit(ctx context.Context, mgr *manifest.Manager, opts AuditOptions) (Au
 	}
 
 	// 2. Quarantined events & tree conflicts.
-	if qs, err := mgr.Index.ListQuarantined(); err == nil {
+	if qs, err := mgr.Index.Quarantine().List(); err == nil {
 		for _, q := range qs {
 			rep.Findings = append(rep.Findings, AuditFinding{
 				Code:      "quarantined_event",
@@ -98,7 +98,7 @@ func RunAudit(ctx context.Context, mgr *manifest.Manager, opts AuditOptions) (Au
 			})
 		}
 	}
-	if conflicts, err := mgr.Index.ValidateTreeConflicts(); err == nil {
+	if conflicts, err := mgr.Index.Entries().ValidateTreeConflicts(); err == nil {
 		for _, c := range conflicts {
 			rep.Findings = append(rep.Findings, AuditFinding{
 				Code:     "tree_conflict",
@@ -138,7 +138,7 @@ func RunAudit(ctx context.Context, mgr *manifest.Manager, opts AuditOptions) (Au
 		}
 	}
 
-	allBlobs, err := mgr.Index.ListAllBlobs()
+	allBlobs, err := mgr.Index.Entries().ListAllBlobs()
 	if err != nil {
 		return rep, err
 	}
@@ -166,7 +166,7 @@ func RunAudit(ctx context.Context, mgr *manifest.Manager, opts AuditOptions) (Au
 	}
 
 	// Cross-check live entries against remote replicas.
-	live, err := mgr.Index.ListAllEntries(false)
+	live, err := mgr.Index.Entries().ListAll(false)
 	if err != nil {
 		return rep, err
 	}

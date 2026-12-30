@@ -422,7 +422,7 @@ func (e *Engine) executeChunked(
 	// Check download resume checkpoint.
 	doneChunks := make(map[uint32]bool)
 	reusePart := false
-	if ti, ok, terr := e.deps.Manifest.Index.GetTransferItem("download", t.Entry.Path); terr == nil && ok {
+	if ti, ok, terr := e.deps.Manifest.Index.Transfers().Get("download", t.Entry.Path); terr == nil && ok {
 		if ti.HasHash && ti.ContentHash == t.Entry.ContentHash &&
 			ti.Size == t.Entry.Size && ti.ChunkSize == chunkSize &&
 			ti.PartPath == partPath {
@@ -459,7 +459,7 @@ func (e *Engine) executeChunked(
 	flags := os.O_CREATE | os.O_RDWR
 	if !reusePart {
 		flags |= os.O_TRUNC
-		_ = e.deps.Manifest.Index.DeleteTransferItem("download", t.Entry.Path)
+		_ = e.deps.Manifest.Index.Transfers().Delete("download", t.Entry.Path)
 	}
 	f, err := os.OpenFile(partPath, flags, 0o600)
 	if err != nil {
@@ -492,7 +492,7 @@ func (e *Engine) executeChunked(
 		mu.Lock()
 		raw, _ := EncodeCheckpoint(cp)
 		mu.Unlock()
-		_ = e.deps.Manifest.Index.UpsertTransferItem(manifest.TransferItem{
+		_ = e.deps.Manifest.Index.Transfers().Upsert(manifest.TransferItem{
 			Direction:      "download",
 			LocalPath:      t.LocalPath,
 			LogicalPath:    t.Entry.Path,
@@ -597,7 +597,7 @@ func (e *Engine) executeChunked(
 	if got != t.Entry.ContentHash {
 		_ = f.Close()
 		_ = os.Remove(partPath)
-		_ = e.deps.Manifest.Index.DeleteTransferItem("download", t.Entry.Path)
+		_ = e.deps.Manifest.Index.Transfers().Delete("download", t.Entry.Path)
 		return fmt.Errorf("%w: full-file hash mismatch for %s", ErrCorruptData, t.Entry.Path)
 	}
 	_ = f.Sync()
@@ -613,7 +613,7 @@ func (e *Engine) executeChunked(
 			warnMtime.Store(true)
 		}
 	}
-	_ = e.deps.Manifest.Index.DeleteTransferItem("download", t.Entry.Path)
+	_ = e.deps.Manifest.Index.Transfers().Delete("download", t.Entry.Path)
 	stats.filesDone.Add(1)
 	return nil
 }

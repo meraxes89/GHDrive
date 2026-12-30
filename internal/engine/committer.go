@@ -104,7 +104,7 @@ func (c *batchCommitter) add(ctx context.Context, u commitUnit) error {
 		expanded := make([]manifest.EventOp, 0, len(ops)*2)
 		for _, op := range ops {
 			if op.Kind == manifest.OpPut && op.EntryKind == manifest.KindFile && !c.backup.IsInBackupDir(op.Path) {
-				old, exists, gerr := c.mgr.Index.GetEntry(op.Path)
+				old, exists, gerr := c.mgr.Index.Entries().Get(op.Path)
 				if gerr != nil {
 					c.mu.Unlock()
 					return gerr
@@ -172,7 +172,7 @@ func (c *batchCommitter) flush(ctx context.Context) error {
 		if errors.Is(err, manifest.ErrInvalidOp) || errors.Is(err, manifest.ErrInvalidPath) || errors.Is(err, manifest.ErrClockSkew) {
 			return err
 		}
-		if hasPending, perr := c.mgr.Index.HasPendingOutbox(); perr == nil && hasPending {
+		if hasPending, perr := c.mgr.Index.Outbox().HasPending(); perr == nil && hasPending {
 			c.mu.Lock()
 			c.failedOutEvents++
 			c.failedOutBytes += estBytes
@@ -189,7 +189,7 @@ func (c *batchCommitter) flush(ctx context.Context) error {
 
 	// Only remove transfer_queue rows AFTER remote commit succeeded.
 	for _, lp := range deletes {
-		_ = c.mgr.Index.DeleteTransferItem("upload", lp)
+		_ = c.mgr.Index.Transfers().Delete("upload", lp)
 	}
 	c.mu.Lock()
 	c.eventsCommitted++

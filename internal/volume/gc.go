@@ -146,14 +146,14 @@ func RunGC(ctx context.Context, mgr *manifest.Manager, opts GCOptions) (GCPlan, 
 	}
 
 	// Safety gates before planning deletions.
-	pending, err := mgr.Index.HasPendingOutbox()
+	pending, err := mgr.Index.Outbox().HasPending()
 	if err != nil {
 		return GCPlan{}, err
 	}
 	if pending {
 		return GCPlan{}, fmt.Errorf("%w: pending local outbox events", ErrGCBlocked)
 	}
-	qs, err := mgr.Index.ListQuarantined()
+	qs, err := mgr.Index.Quarantine().List()
 	if err != nil {
 		return GCPlan{}, err
 	}
@@ -191,13 +191,13 @@ func planGC(ctx context.Context, mgr *manifest.Manager, opts GCOptions, now time
 		sort.Slice(plan.Devices, func(i, j int) bool { return plan.Devices[i].DeviceID < plan.Devices[j].DeviceID })
 	}
 
-	protected, err := mgr.Index.ProtectedBlobIDs()
+	protected, err := mgr.Index.Entries().ProtectedBlobIDs()
 	if err != nil {
 		return plan, err
 	}
 
 	// 1. Committed blobs from blob_locations.
-	allBlobs, err := mgr.Index.ListAllBlobs()
+	allBlobs, err := mgr.Index.Entries().ListAllBlobs()
 	if err != nil {
 		return plan, err
 	}

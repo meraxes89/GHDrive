@@ -37,7 +37,7 @@ func newLsCmd(rc *rootContext) *cobra.Command {
 					rc.warnStaleIfNeeded(app.Index, false)
 				}
 
-				entries, err := app.Index.ListAllEntries(false)
+				entries, err := app.Index.Entries().ListAll(false)
 				if err != nil {
 					return err
 				}
@@ -130,7 +130,7 @@ func newTreeCmd(rc *rootContext) *cobra.Command {
 				} else {
 					rc.warnStaleIfNeeded(app.Index, false)
 				}
-				entries, err := app.Index.ListAllEntries(false)
+				entries, err := app.Index.Entries().ListAll(false)
 				if err != nil {
 					return err
 				}
@@ -189,7 +189,7 @@ func newFindCmd(rc *rootContext) *cobra.Command {
 				} else {
 					rc.warnStaleIfNeeded(app.Index, false)
 				}
-				entries, err := app.Index.ListAllEntries(false)
+				entries, err := app.Index.Entries().ListAll(false)
 				if err != nil {
 					return err
 				}
@@ -272,7 +272,7 @@ func newStatCmd(rc *rootContext) *cobra.Command {
 				} else {
 					rc.warnStaleIfNeeded(app.Index, false)
 				}
-				ent, ok, err := app.Index.GetEntry(lp)
+				ent, ok, err := app.Index.Entries().Get(lp)
 				if err != nil {
 					return err
 				}
@@ -292,7 +292,7 @@ func newStatCmd(rc *rootContext) *cobra.Command {
 				}
 				refs := make([]refInfo, 0, len(ent.Refs))
 				for _, r := range ent.Refs {
-					locs, _ := app.Index.GetBlobLocations(r.BlobID)
+					locs, _ := app.Index.Entries().GetBlobLocations(r.BlobID)
 					reps := make([]repInfo, 0, len(locs))
 					for _, l := range locs {
 						reps = append(reps, repInfo{
@@ -406,7 +406,7 @@ func newStatusCmd(rc *rootContext) *cobra.Command {
 				}
 
 				// Local-only summary (no credentials needed).
-				entries, err := app.Index.ListAllEntries(false)
+				entries, err := app.Index.Entries().ListAll(false)
 				if err != nil {
 					return err
 				}
@@ -418,9 +418,9 @@ func newStatusCmd(rc *rootContext) *cobra.Command {
 						logical += e.Size
 					}
 				}
-				pendingOut, _ := app.Index.HasPendingOutbox()
-				quarantined, _ := app.Index.ListQuarantined()
-				conflicts, _ := app.Index.ValidateTreeConflicts()
+				pendingOut, _ := app.Index.Outbox().HasPending()
+				quarantined, _ := app.Index.Quarantine().List()
+				conflicts, _ := app.Index.Entries().ValidateTreeConflicts()
 				lastSync, _, _ := app.Index.GetState("last_synced_at")
 				summary := map[string]any{
 					"remote_checked":     false,

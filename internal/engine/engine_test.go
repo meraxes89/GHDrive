@@ -232,7 +232,7 @@ func TestDryRun_NoSideEffects(t *testing.T) {
 	if res.FilesPlanned != 1 || res.BlobsUploaded != 0 {
 		t.Fatalf("unexpected dry-run push result: %+v", res)
 	}
-	if pending, _ := env.idx.HasPendingOutbox(); pending {
+	if pending, _ := env.idx.Outbox().HasPending(); pending {
 		t.Fatalf("DryRun Push wrote outbox event")
 	}
 
@@ -402,7 +402,7 @@ func TestChunkCheckpoint_CodecAndS5Protection(t *testing.T) {
 		t.Fatalf("OpenIndex: %v", err)
 	}
 	defer idx.Close()
-	if err := idx.UpsertTransferItem(manifest.TransferItem{
+	if err := idx.Transfers().Upsert(manifest.TransferItem{
 		Direction:      "upload",
 		LocalPath:      "/tmp/big.bin",
 		LogicalPath:    "big.bin",
@@ -412,7 +412,7 @@ func TestChunkCheckpoint_CodecAndS5Protection(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertTransferItem: %v", err)
 	}
-	prot, err := idx.ProtectedBlobIDs()
+	prot, err := idx.Entries().ProtectedBlobIDs()
 	if err != nil {
 		t.Fatalf("ProtectedBlobIDs: %v", err)
 	}

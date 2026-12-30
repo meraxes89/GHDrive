@@ -27,7 +27,7 @@ type StatusReport struct {
 func ComputeStatus(ctx context.Context, mgr *manifest.Manager) (StatusReport, error) {
 	var rep StatusReport
 
-	live, err := mgr.Index.ListAllEntries(false)
+	live, err := mgr.Index.Entries().ListAll(false)
 	if err != nil {
 		return rep, err
 	}
@@ -48,7 +48,7 @@ func ComputeStatus(ctx context.Context, mgr *manifest.Manager) (StatusReport, er
 		}
 	}
 
-	allBlobs, err := mgr.Index.ListAllBlobs()
+	allBlobs, err := mgr.Index.Entries().ListAllBlobs()
 	if err != nil {
 		return rep, err
 	}

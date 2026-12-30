@@ -164,7 +164,7 @@ func buildPullPlan(
 // selectReplicas returns non-deleted replicas sorted with BlobGCLive first.
 // Falls back to BlobGCRetiring only if zero live replicas exist (with warning).
 func selectReplicas(idx *manifest.Index, blobID [32]byte) ([]manifest.BlobRecord, string, error) {
-	all, err := idx.GetBlobLocations(blobID)
+	all, err := idx.Entries().GetBlobLocations(blobID)
 	if err != nil {
 		return nil, "", err
 	}

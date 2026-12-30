@@ -20,7 +20,7 @@ func (e *Engine) StreamFile(ctx context.Context, logicalPath string, w io.Writer
 	if err := manifest.ValidateLogicalPath(lp); err != nil {
 		return 0, err
 	}
-	entry, ok, err := e.deps.Manifest.Index.GetEntry(lp)
+	entry, ok, err := e.deps.Manifest.Index.Entries().Get(lp)
 	if err != nil {
 		return 0, err
 	}

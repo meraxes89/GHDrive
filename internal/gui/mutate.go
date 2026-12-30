@@ -92,7 +92,7 @@ func (s *Server) rcDeleteFile(w http.ResponseWriter, r *http.Request, params map
 		writeRCError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ent, ok, err := s.deps.Index.GetEntry(tgt.Path)
+	ent, ok, err := s.deps.Index.Entries().Get(tgt.Path)
 	if err != nil {
 		writeRCError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -140,7 +140,7 @@ func (s *Server) rcPurge(w http.ResponseWriter, r *http.Request, params map[stri
 		writeRCError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	entries, err := s.deps.Index.ListAllEntries(false)
+	entries, err := s.deps.Index.Entries().ListAll(false)
 	if err != nil {
 		writeRCError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -258,7 +258,7 @@ func (s *Server) rcCopyFile(w http.ResponseWriter, r *http.Request, params map[s
 		if err := s.syncBeforeMutate(ctx); err != nil {
 			return nil, err
 		}
-		ent, ok, err := s.deps.Index.GetEntry(src.Path)
+		ent, ok, err := s.deps.Index.Entries().Get(src.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -327,7 +327,7 @@ func (s *Server) rcSyncTransfer(w http.ResponseWriter, r *http.Request, params m
 			if err := s.syncBeforeMutate(ctx); err != nil {
 				return nil, err
 			}
-			entries, err := s.deps.Index.ListAllEntries(false)
+			entries, err := s.deps.Index.Entries().ListAll(false)
 			if err != nil {
 				return nil, err
 			}

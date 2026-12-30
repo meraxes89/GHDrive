@@ -54,10 +54,10 @@ func TestRegression_LateOfflineEventVsSnapshot(t *testing.T) {
 	if res.SnapshotsMerged != 1 || res.EventsApplied != 1 {
 		t.Fatalf("expected 1 snap + 1 late evt, got %+v", res)
 	}
-	if _, ok, _ := idxC.GetEntry("a_offline.txt"); !ok {
+	if _, ok, _ := idxC.Entries().Get("a_offline.txt"); !ok {
 		t.Fatalf("late offline event a_offline.txt was silently dropped!")
 	}
-	if _, ok, _ := idxC.GetEntry("b.txt"); !ok {
+	if _, ok, _ := idxC.Entries().Get("b.txt"); !ok {
 		t.Fatalf("snapshot entry b.txt missing!")
 	}
 }
@@ -129,7 +129,7 @@ func TestRegression_FutureClock2036Quarantine(t *testing.T) {
 	if hlc.WallMS >= future.UnixMilli() {
 		t.Fatalf("local HLC was poisoned by 2036 event: %+v", hlc)
 	}
-	qs, _ := idx.ListQuarantined()
+	qs, _ := idx.Quarantine().List()
 	if len(qs) != 1 || qs[0].Reason != "future_clock" {
 		t.Fatalf("unexpected quarantined_events: %+v", qs)
 	}
@@ -163,7 +163,7 @@ func TestRegression_DuplicateBlobMultiLocation(t *testing.T) {
 		t.Fatalf("ApplyEvent B: %v", err)
 	}
 
-	locs, err := idx.GetBlobLocations(id)
+	locs, err := idx.Entries().GetBlobLocations(id)
 	if err != nil || len(locs) != 2 {
 		t.Fatalf("expected 2 surviving blob locations, got %+v err=%v", locs, err)
 	}
@@ -210,7 +210,7 @@ func TestRegression_TombstoneResurrectionAndPurgeFloor(t *testing.T) {
 	if res.Quarantined != 1 {
 		t.Fatalf("expected 1 quarantined pre-floor event, got %+v", res)
 	}
-	if e, ok, _ := idxC.GetEntry("secret.txt"); ok && e.Kind == KindFile {
+	if e, ok, _ := idxC.Entries().Get("secret.txt"); ok && e.Kind == KindFile {
 		t.Fatalf("secret.txt resurrected past purge floor!")
 	}
 }
@@ -231,7 +231,7 @@ func TestRegression_TreeConflictDetection(t *testing.T) {
 	if err := idx.ApplyEvent("e1", "meta-devA-00001", ev, ev.HLC); err != nil {
 		t.Fatalf("ApplyEvent: %v", err)
 	}
-	conflicts, err := idx.ValidateTreeConflicts()
+	conflicts, err := idx.Entries().ValidateTreeConflicts()
 	if err != nil || len(conflicts) != 1 {
 		t.Fatalf("expected 1 tree conflict, got %+v err=%v", conflicts, err)
 	}

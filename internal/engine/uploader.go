@@ -74,7 +74,7 @@ func (e *Engine) encryptToTemp(run *RunTempDir, ramLimit int64, blobID [32]byte,
 // lookupLiveBlob checks S5 for a BlobGCLive location for blobID (S6 Contract #1).
 // When verifyHead is true (e.g. !SyncFirst or VerifyDedup), confirms via store.Head.
 func (e *Engine) lookupLiveBlob(ctx context.Context, blobID [32]byte, verifyHead bool) (manifest.BlobRecord, bool, error) {
-	rec, ok, err := e.deps.Manifest.Index.LookupLiveBlobLocation(blobID)
+	rec, ok, err := e.deps.Manifest.Index.Entries().LookupLiveBlobLocation(blobID)
 	if err != nil || !ok {
 		return manifest.BlobRecord{}, false, err
 	}
@@ -607,7 +607,7 @@ func (e *Engine) uploadPackGroup(
 		tb, sum, updated := st.tb, st.sum, st.updated
 
 		// Cross-pack file-level dedup (only if all referenced blobs are BlobGCLive).
-		if existing, ok, derr := e.deps.Manifest.Index.LookupLiveEntryByHash(sum); derr == nil && ok && existing.Size == updated.Size {
+		if existing, ok, derr := e.deps.Manifest.Index.Entries().LookupLiveEntryByHash(sum); derr == nil && ok && existing.Size == updated.Size {
 			_ = tb.Close()
 			if verifyDedup {
 				allOK := true
@@ -884,7 +884,7 @@ func (e *Engine) uploadChunked(
 
 	// Load existing upload checkpoint if compatible.
 	resumedMap := make(map[uint32]ChunkRecord)
-	if ti, ok, terr := e.deps.Manifest.Index.GetTransferItem("upload", updated.LogicalPath); terr == nil && ok {
+	if ti, ok, terr := e.deps.Manifest.Index.Transfers().Get("upload", updated.LogicalPath); terr == nil && ok {
 		if ti.Size == updated.Size && ti.ModTimeNS == updated.ModTimeNS && ti.HasHash && ti.ContentHash == plan.ContentHash {
 			if cp, derr := DecodeCheckpoint(ti.DoneChunksBlob); derr == nil && cp.ChunkSize == e.deps.PackOpts.ChunkSize {
 				for _, cr := range cp.Chunks {
@@ -907,7 +907,7 @@ func (e *Engine) uploadChunked(
 		cpMu.Lock()
 		raw, _ := EncodeCheckpoint(cp)
 		cpMu.Unlock()
-		_ = e.deps.Manifest.Index.UpsertTransferItem(manifest.TransferItem{
+		_ = e.deps.Manifest.Index.Transfers().Upsert(manifest.TransferItem{
 			Direction:      "upload",
 			LocalPath:      updated.LocalPath,
 			LogicalPath:    updated.LogicalPath,

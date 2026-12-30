@@ -61,7 +61,7 @@ func TestRegression_TransferQueueDirectionIsolation(t *testing.T) {
 	}
 	defer idx.Close()
 
-	if err := idx.UpsertTransferItem(manifest.TransferItem{
+	if err := idx.Transfers().Upsert(manifest.TransferItem{
 		Direction:   "upload",
 		LocalPath:   "/src/same.bin",
 		LogicalPath: "same.bin",
@@ -70,7 +70,7 @@ func TestRegression_TransferQueueDirectionIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("upsert upload: %v", err)
 	}
-	if err := idx.UpsertTransferItem(manifest.TransferItem{
+	if err := idx.Transfers().Upsert(manifest.TransferItem{
 		Direction:   "download",
 		LocalPath:   "/dst/same.bin",
 		LogicalPath: "same.bin",
@@ -80,11 +80,11 @@ func TestRegression_TransferQueueDirectionIsolation(t *testing.T) {
 		t.Fatalf("upsert download: %v", err)
 	}
 
-	up, ok, err := idx.GetTransferItem("upload", "same.bin")
+	up, ok, err := idx.Transfers().Get("upload", "same.bin")
 	if err != nil || !ok || up.Size != 100 {
 		t.Fatalf("upload row clobbered: ok=%v size=%d err=%v", ok, up.Size, err)
 	}
-	dn, ok, err := idx.GetTransferItem("download", "same.bin")
+	dn, ok, err := idx.Transfers().Get("download", "same.bin")
 	if err != nil || !ok || dn.Size != 200 {
 		t.Fatalf("download row clobbered: ok=%v size=%d err=%v", ok, dn.Size, err)
 	}
@@ -105,12 +105,12 @@ func TestRegression_OutboxPullBeforeFlush_S6Contract3(t *testing.T) {
 	}
 
 	// Find the live blob backing a.txt.
-	ent, ok, err := env.idx.GetEntry("a.txt")
+	ent, ok, err := env.idx.Entries().Get("a.txt")
 	if err != nil || !ok || len(ent.Refs) == 0 {
 		t.Fatalf("expected entry a.txt with ref")
 	}
 	blobID := ent.Refs[0].BlobID
-	locs, _ := env.idx.GetBlobLocations(blobID)
+	locs, _ := env.idx.Entries().GetBlobLocations(blobID)
 	if len(locs) == 0 {
 		t.Fatalf("expected blob location")
 	}
@@ -139,7 +139,7 @@ func TestRegression_OutboxPullBeforeFlush_S6Contract3(t *testing.T) {
 	enc, _ := manifest.EncryptMetaBlob(env.kr, "meta", assetName, plain)
 	encPath := filepath.Join(outboxDir, assetName)
 	_ = os.WriteFile(encPath, enc, 0o600)
-	if err := env.idx.RecordOutboxEvent(manifest.OutboxRecord{
+	if err := env.idx.Outbox().Record(manifest.OutboxRecord{
 		Seq:        99,
 		AssetName:  assetName,
 		ReleaseTag: "meta-dev1-00001",
@@ -195,7 +195,7 @@ func TestRegression_OutboxPullBeforeFlush_S6Contract3(t *testing.T) {
 	if len(res.Warnings) == 0 {
 		t.Fatalf("expected warning about OpNoop replacement")
 	}
-	if _, exists, _ := env.idx.GetEntry("copy_of_a.txt"); exists {
+	if _, exists, _ := env.idx.Entries().Get("copy_of_a.txt"); exists {
 		t.Fatalf("blocked outbox op must NOT have created copy_of_a.txt")
 	}
 }
@@ -219,7 +219,7 @@ func TestRegression_DedupSkipsRetiringAndDeleted(t *testing.T) {
 	if err := env.idx.ApplyEvent("evt_1", "meta-dev1-00001", ev, ev.HLC); err != nil {
 		t.Fatalf("ApplyEvent: %v", err)
 	}
-	if _, ok, err := env.idx.LookupLiveBlobLocation(blobID); err != nil || ok {
+	if _, ok, err := env.idx.Entries().LookupLiveBlobLocation(blobID); err != nil || ok {
 		t.Fatalf("expected LookupLiveBlobLocation to skip retiring blob, got ok=%v err=%v", ok, err)
 	}
 }
@@ -290,10 +290,10 @@ func TestRegression_DeleteRemoteSafetyBarriers(t *testing.T) {
 	if res.FilesDeleted != 1 {
 		t.Fatalf("expected FilesDeleted=1, got %d", res.FilesDeleted)
 	}
-	if ent, ok, _ := env.idx.GetEntry("gone.txt"); ok && ent.Kind != manifest.KindTombstone {
+	if ent, ok, _ := env.idx.Entries().Get("gone.txt"); ok && ent.Kind != manifest.KindTombstone {
 		t.Fatalf("expected gone.txt tombstoned")
 	}
-	if ent, ok, _ := env.idx.GetEntry("excl.log"); !ok || ent.Kind != manifest.KindFile {
+	if ent, ok, _ := env.idx.Entries().Get("excl.log"); !ok || ent.Kind != manifest.KindFile {
 		t.Fatalf("expected excl.log preserved when DeleteExcluded==false")
 	}
 }
@@ -393,8 +393,8 @@ func TestRegression_CorruptDownloadRejected(t *testing.T) {
 	writeTestFile(t, filepath.Join(dst, "safe.txt"), goodData)
 
 	// Corrupt the encrypted data blob on disk.
-	ent, _, _ := env.idx.GetEntry("safe.txt")
-	locs, _ := env.idx.GetBlobLocations(ent.Refs[0].BlobID)
+	ent, _, _ := env.idx.Entries().Get("safe.txt")
+	locs, _ := env.idx.Entries().GetBlobLocations(ent.Refs[0].BlobID)
 	assetName := volume.FormatDataAssetName(ent.Refs[0].BlobID)
 	blobPath := filepath.Join(env.storeDir, locs[0].ReleaseTag, assetName)
 	raw, err := os.ReadFile(blobPath)

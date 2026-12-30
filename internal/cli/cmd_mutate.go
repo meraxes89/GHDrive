@@ -34,7 +34,7 @@ func newRmCmd(rc *rootContext) *cobra.Command {
 				}
 				_ = app.Index.SetState("last_synced_at", time.Now().UTC().Format(time.RFC3339))
 
-				all, err := app.Index.ListAllEntries(false)
+				all, err := app.Index.Entries().ListAll(false)
 				if err != nil {
 					return err
 				}
@@ -141,7 +141,7 @@ func newMvCmd(rc *rootContext) *cobra.Command {
 				}
 				_ = app.Index.SetState("last_synced_at", time.Now().UTC().Format(time.RFC3339))
 
-				all, err := app.Index.ListAllEntries(false)
+				all, err := app.Index.Entries().ListAll(false)
 				if err != nil {
 					return err
 				}

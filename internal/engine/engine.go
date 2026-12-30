@@ -150,7 +150,7 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 	checkItems := make([]CheckItem, 0, len(scan.Files))
 	for _, sf := range scan.Files {
 		seenLogical[sf.LogicalPath] = struct{}{}
-		remote, exists, gerr := e.deps.Manifest.Index.GetEntry(sf.LogicalPath)
+		remote, exists, gerr := e.deps.Manifest.Index.Entries().Get(sf.LogicalPath)
 		if gerr != nil {
 			res.Errors = append(res.Errors, TransferError{Op: "diff", Path: sf.LogicalPath, Cause: gerr})
 			continue
@@ -461,7 +461,7 @@ func (e *Engine) Push(ctx context.Context, opts PushOptions) (TransferResult, er
 			backedUp := 0
 			for _, p := range deletePaths {
 				if opts.Backup.Enabled() {
-					old, exists, gerr := e.deps.Manifest.Index.GetEntry(p)
+					old, exists, gerr := e.deps.Manifest.Index.Entries().Get(p)
 					if gerr != nil {
 						finalErr = gerr
 						break
@@ -565,7 +565,7 @@ func (e *Engine) planRemoteDeletes(
 		return nil, fmt.Errorf("%w: empty LocalRoot; refusing DeleteRemote", ErrDeleteAborted)
 	}
 	prefix := normalizeRemotePrefix(opts.RemotePrefix)
-	all, err := e.deps.Manifest.Index.ListAllEntries(false)
+	all, err := e.deps.Manifest.Index.Entries().ListAll(false)
 	if err != nil {
 		return nil, err
 	}
@@ -628,7 +628,7 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 	}
 
 	// Pre-flight S5 tree conflict gate.
-	conflicts, err := e.deps.Manifest.Index.ValidateTreeConflicts()
+	conflicts, err := e.deps.Manifest.Index.Entries().ValidateTreeConflicts()
 	if err != nil {
 		return res, err
 	}
@@ -651,7 +651,7 @@ func (e *Engine) Pull(ctx context.Context, opts PullOptions) (TransferResult, er
 	if err != nil {
 		return res, err
 	}
-	all, err := e.deps.Manifest.Index.ListAllEntries(false)
+	all, err := e.deps.Manifest.Index.Entries().ListAll(false)
 	if err != nil {
 		return res, err
 	}

@@ -23,9 +23,9 @@ func TestUploadClientUsesMultiTCPAndAPIClientUsesH2(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewGitHubReleaseStore: %v", err)
 	}
-	apiTr := s.apiClient.Transport.(*http.Transport)
-	upTr := s.uploadClient.Transport.(*http.Transport)
-	cdnTr := s.cdnClient.Transport.(*http.Transport)
+	apiTr := s.tr.apiClient.Transport.(*http.Transport)
+	upTr := s.tr.uploadClient.Transport.(*http.Transport)
+	cdnTr := s.tr.cdnClient.Transport.(*http.Transport)
 
 	if !apiTr.ForceAttemptHTTP2 {
 		t.Fatalf("expected apiClient to keep HTTP/2 enabled")
@@ -75,7 +75,7 @@ func TestListVolumesETagConditionalCache(t *testing.T) {
 	if err != nil || len(v2) != 1 || v2[0].Tag != "vol-0001" {
 		t.Fatalf("second ListVolumes failed: v=%+v err=%v", v2, err)
 	}
-	if s.etagHits.Load() != 1 || hits.Load() != 2 {
-		t.Fatalf("expected 1 ETag 304 hit across 2 calls, got etagHits=%d serverHits=%d", s.etagHits.Load(), hits.Load())
+	if s.tr.etagHits.Load() != 1 || hits.Load() != 2 {
+		t.Fatalf("expected 1 ETag 304 hit across 2 calls, got etagHits=%d serverHits=%d", s.tr.etagHits.Load(), hits.Load())
 	}
 }

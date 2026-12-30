@@ -70,7 +70,7 @@ func (a *App) SyncGuardedWithOptions(ctx context.Context, recoverOutbox bool, op
 	if err != nil {
 		return sr, err
 	}
-	pending, err := a.Index.ListOutbox()
+	pending, err := a.Index.Outbox().List()
 	if err != nil {
 		return sr, err
 	}
@@ -92,7 +92,7 @@ func (a *App) SyncGuardedWithOptions(ctx context.Context, recoverOutbox bool, op
 				continue
 			}
 			for _, ref := range op.Refs {
-				locs, lerr := a.Index.GetBlobLocations(ref.BlobID)
+				locs, lerr := a.Index.Entries().GetBlobLocations(ref.BlobID)
 				if lerr != nil {
 					return sr, lerr
 				}

@@ -56,7 +56,7 @@ func TestBackupDir_OverwriteAndDeleteZeroCopy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("push 1: %v", err)
 	}
-	entA1, ok, _ := env.idx.GetEntry("docs/a.txt")
+	entA1, ok, _ := env.idx.Entries().Get("docs/a.txt")
 	if !ok {
 		t.Fatal("docs/a.txt missing after push 1")
 	}
@@ -88,11 +88,11 @@ func TestBackupDir_OverwriteAndDeleteZeroCopy(t *testing.T) {
 		}
 	}
 
-	bakA, ok, _ := env.idx.GetEntry("_bak/docs/a.txt.old")
+	bakA, ok, _ := env.idx.Entries().Get("_bak/docs/a.txt.old")
 	if !ok || bakA.ContentHash != entA1.ContentHash {
 		t.Fatalf("_bak/docs/a.txt.old missing or hash mismatch (ok=%v)", ok)
 	}
-	if _, ok, _ := env.idx.GetEntry("_bak/docs/b.txt.old"); !ok {
+	if _, ok, _ := env.idx.Entries().Get("_bak/docs/b.txt.old"); !ok {
 		t.Fatal("_bak/docs/b.txt.old missing after DeleteRemote backup")
 	}
 
@@ -106,7 +106,7 @@ func TestBackupDir_OverwriteAndDeleteZeroCopy(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("push 3: %v", err)
 	}
-	if _, ok, _ := env.idx.GetEntry("_bak/docs/a.txt.old"); !ok {
+	if _, ok, _ := env.idx.Entries().Get("_bak/docs/a.txt.old"); !ok {
 		t.Fatal("_bak/docs/a.txt.old was wiped by --delete --delete-excluded!")
 	}
 }

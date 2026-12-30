@@ -268,7 +268,7 @@ func (m *EphemeralServeManager) handler(es *ephemeralServe) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		ent, exists, err := m.parent.deps.Index.GetEntry(logical)
+		ent, exists, err := m.parent.deps.Index.Entries().Get(logical)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -282,7 +282,7 @@ func (m *EphemeralServeManager) handler(es *ephemeralServe) http.Handler {
 }
 
 func (m *EphemeralServeManager) serveZip(w http.ResponseWriter, r *http.Request, logicalDir string) {
-	entries, err := m.parent.deps.Index.ListAllEntries(false)
+	entries, err := m.parent.deps.Index.Entries().ListAll(false)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

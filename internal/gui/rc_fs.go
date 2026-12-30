@@ -264,7 +264,7 @@ func (s *Server) rcAbout(w http.ResponseWriter) {
 	}
 	s.mu.Unlock()
 
-	entries, err := s.deps.Index.ListAllEntries(false)
+	entries, err := s.deps.Index.Entries().ListAll(false)
 	if err != nil {
 		writeRCError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -344,7 +344,7 @@ func (s *Server) rcStat(w http.ResponseWriter, params map[string]any) {
 		})
 		return
 	}
-	ent, ok, err := s.deps.Index.GetEntry(tgt.Path)
+	ent, ok, err := s.deps.Index.Entries().Get(tgt.Path)
 	if err != nil {
 		writeRCError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -373,9 +373,9 @@ func (s *Server) listVaultChildren(logicalDir string) ([]rcListItem, error) {
 	var entries []manifest.FileEntry
 	var err error
 	if logicalDir == "" {
-		entries, err = s.deps.Index.ListAllEntries(false)
+		entries, err = s.deps.Index.Entries().ListAll(false)
 	} else {
-		entries, err = s.deps.Index.ListLiveChildren(logicalDir)
+		entries, err = s.deps.Index.Entries().ListLiveChildren(logicalDir)
 	}
 	if err != nil {
 		return nil, err

@@ -76,7 +76,7 @@ func TestRegression_OldBlobJustDeletedTwoPhaseGrace(t *testing.T) {
 	if _, err := store.Head(ctx, "vol-devA-00001", FormatDataAssetName(blobID)); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("expected blob deleted remotely after sweep, err=%v", err)
 	}
-	locs, _ := mgr.Index.GetBlobLocations(blobID)
+	locs, _ := mgr.Index.Entries().GetBlobLocations(blobID)
 	if len(locs) != 1 || locs[0].GCState != manifest.BlobGCDeleted {
 		t.Fatalf("expected blob_locations marked deleted, got %+v", locs)
 	}
@@ -110,7 +110,7 @@ func TestRegression_CancelRetireWhenRefReappears(t *testing.T) {
 	if err != nil || plan.Canceled != 1 {
 		t.Fatalf("expected ActionCancelRetire (canceled=1), got %+v err=%v", plan, err)
 	}
-	locs, _ := mgr.Index.GetBlobLocations(blobID)
+	locs, _ := mgr.Index.Entries().GetBlobLocations(blobID)
 	if len(locs) != 1 || locs[0].GCState != manifest.BlobGCLive {
 		t.Fatalf("expected blob restored to live, got %+v", locs)
 	}
@@ -129,7 +129,7 @@ func TestRegression_DoneChunksProtectedAndQuarantineBlocksGC(t *testing.T) {
 	}})
 	_ = encSize
 	doneBlob := manifest.EncodeRefs([]pack.BlobRef{{BlobID: blobID, Length: 17}})
-	if err := mgr.Index.AddTransferQueueBlobs("/tmp/big.iso", "big.iso", "chunking", nil, doneBlob); err != nil {
+	if err := mgr.Index.Transfers().AddBlobs("/tmp/big.iso", "big.iso", "chunking", nil, doneBlob); err != nil {
 		t.Fatalf("AddTransferQueueBlobs: %v", err)
 	}
 
@@ -142,7 +142,7 @@ func TestRegression_DoneChunksProtectedAndQuarantineBlocksGC(t *testing.T) {
 	}
 
 	// Quarantine an event -> GC MUST block with ErrGCBlocked.
-	_ = mgr.Index.QuarantineEvent(manifest.QuarantinedEvent{
+	_ = mgr.Index.Quarantine().Record(manifest.QuarantinedEvent{
 		AssetName: "evt_future", ReleaseTag: "meta-rogue-00001", DeviceID: "rogue", Seq: 1,
 		HLC: manifest.HLC{WallMS: now.Add(48 * time.Hour).UnixMilli()}, Reason: "future_clock", DetectedAt: now.Unix(),
 	})

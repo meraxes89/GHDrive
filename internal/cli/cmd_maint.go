@@ -23,11 +23,11 @@ func newFsckCmd(rc *rootContext) *cobra.Command {
 				ReadOnlyDB: localOnly,
 			}, func(app *App) error {
 				if localOnly {
-					conflicts, err := app.Index.ValidateTreeConflicts()
+					conflicts, err := app.Index.Entries().ValidateTreeConflicts()
 					if err != nil {
 						return err
 					}
-					quarantined, err := app.Index.ListQuarantined()
+					quarantined, err := app.Index.Quarantine().List()
 					if err != nil {
 						return err
 					}
@@ -255,7 +255,7 @@ func newQuarantineCmd(rc *rootContext) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return rc.runWithApp(cmd.Context(), appProfile{ReadOnlyDB: true}, func(app *App) error {
-				list, err := app.Index.ListQuarantined()
+				list, err := app.Index.Quarantine().List()
 				if err != nil {
 					return err
 				}
