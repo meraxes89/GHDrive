@@ -537,3 +537,43 @@ func TestEighthBlockProgressBar(t *testing.T) {
 		}
 	}
 }
+
+// TestCountModeBarAndItemsPerSec verifies BytesTotal==0 && FilesTotal>0 renders
+// count-based percentage, items/s EWMA, and ETA without showing "0 B / 0 B".
+func TestCountModeBarAndItemsPerSec(t *testing.T) {
+	now := time.Unix(5000, 0)
+	tr := NewStatsTracker(now)
+	tr.Update(Snapshot{Phase: "sync", FilesDone: 0, FilesTotal: 100}, now)
+	tr.Update(Snapshot{Phase: "sync", FilesDone: 50, FilesTotal: 100}, now.Add(2*time.Second))
+
+	if !tr.CountMode() {
+		t.Fatalf("expected CountMode() == true when BytesTotal==0 and FilesTotal>0")
+	}
+	pct, ok := tr.Percent()
+	if !ok || pct != 50 {
+		t.Fatalf("expected 50%% in count mode, got %d (%v)", pct, ok)
+	}
+	if tr.ItemsPerSec() <= 0 {
+		t.Fatalf("expected positive items/s, got %f", tr.ItemsPerSec())
+	}
+	eta, etaOK := tr.ETA()
+	if !etaOK || eta <= 0 {
+		t.Fatalf("expected positive ETA in count mode, got %v (%v)", eta, etaOK)
+	}
+
+	r := New(Options{
+		Mode:     ModeTTY,
+		Color:    false,
+		UTF8:     true,
+		Now:      func() time.Time { return now.Add(2 * time.Second) },
+		TermSize: func() (int, int, bool) { return 100, 24, true },
+	})
+	r.tracker = tr
+	rendered := strings.Join(r.buildLines(now.Add(2*time.Second), 99, 24), "\n")
+	if !strings.Contains(rendered, "50 / 100") || !strings.Contains(rendered, "50%") {
+		t.Fatalf("expected count-mode line '50 / 100' and '50%%', got:\n%s", rendered)
+	}
+	if strings.Contains(rendered, "0 B / 0 B") {
+		t.Fatalf("must not render '0 B / 0 B' in count mode:\n%s", rendered)
+	}
+}
