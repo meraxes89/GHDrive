@@ -1,4 +1,4 @@
-import { toRecord } from '@/components/OptionField'
+import { toRecord } from '@shared/lib/record'
 
 export function getRemoteName(fs: string) {
     const separatorIndex = fs.indexOf(':')

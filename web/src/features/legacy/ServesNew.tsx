@@ -2,8 +2,8 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { composeFs, toRecord } from '@/components/OptionField'
-import { OptionGroupCard } from '@/components/OptionGroupCard'
+import { composeFs, normalizeText, toRecord } from './OptionField'
+import { OptionGroupCard } from './OptionGroupCard'
 import { PageContent } from '@shared/layout/PageContent'
 import { PageHeader } from '@shared/layout/PageHeader'
 import { PageWrapper } from '@shared/layout/PageWrapper'
@@ -24,35 +24,36 @@ import { Spinner } from '@shared/ui/spinner'
 import { useT } from '@shared/lib/i18n'
 import rclone from '@api/adapters/rc/client'
 
-export function MountsNewPage() {
+const SERVE_BLOCK_CANDIDATES = ['dlna', 'ftp', 'http', 'nfs', 'restic', 's3', 'sftp', 'webdav']
+
+export function ServesNewPage() {
     const t = useT()
     const navigate = useNavigate()
 
     const [remoteName, setRemoteName] = useState('')
     const [sourceSubpath, setSourceSubpath] = useState('')
-    const [mountPoint, setMountPoint] = useState('')
-    const [mountType, setMountType] = useState('')
+    const [serveType, setServeType] = useState('')
 
-    const [editedMount, setEditedMount] = useState<Record<string, unknown>>({})
+    const [editedServe, setEditedServe] = useState<Record<string, unknown>>({})
     const [editedVfs, setEditedVfs] = useState<Record<string, unknown>>({})
     const [editedFilter, setEditedFilter] = useState<Record<string, unknown>>({})
     const [editedConfig, setEditedConfig] = useState<Record<string, unknown>>({})
 
     const [showAdvanced, setShowAdvanced] = useState({
-        mount: false,
+        serve: false,
         vfs: false,
         filter: false,
         config: false,
     })
     const [collapsed, setCollapsed] = useState({
-        mount: true,
+        serve: true,
         vfs: true,
         filter: true,
         config: true,
     })
 
     const remotesQuery = useQuery({
-        queryKey: ['mounts', 'new', 'remotes'],
+        queryKey: ['serves', 'new', 'remotes'],
         queryFn: async () => {
             const response = await rclone('/config/listremotes')
             return [...(response.remotes ?? [])].sort((a, b) => a.localeCompare(b))
@@ -71,23 +72,39 @@ export function MountsNewPage() {
         staleTime: Infinity,
     })
 
-    const mountTypesQuery = useQuery({
-        queryKey: ['mounts', 'types'],
+    const serveTypesQuery = useQuery({
+        queryKey: ['serves', 'types'],
         queryFn: async () => {
-            const response = await rclone('/mount/types')
-            return response.mountTypes ?? []
+            const response = await rclone('/serve/types')
+            return response.types
         },
         staleTime: Infinity,
     })
 
     const remotes = remotesQuery.data ?? []
-    const mountTypes = mountTypesQuery.data ?? []
+
+    const serveTypesFromInfo = useMemo(() => {
+        const optionsInfo = optionsInfoQuery.data
+        if (!optionsInfo) {
+            return []
+        }
+
+        return SERVE_BLOCK_CANDIDATES.filter((type) => {
+            const block = optionsInfo[type]
+            return Array.isArray(block) && block.length > 0
+        })
+    }, [optionsInfoQuery.data])
+
+    const serveTypes = useMemo(() => {
+        const merged = [...(serveTypesQuery.data ?? []), ...serveTypesFromInfo]
+        return [...new Set(merged)].sort((a, b) => a.localeCompare(b))
+    }, [serveTypesFromInfo, serveTypesQuery.data])
 
     useEffect(() => {
-        if (!mountType && mountTypes.length > 0) {
-            setMountType(mountTypes[0])
+        if (!serveType && serveTypes.length > 0) {
+            setServeType(serveTypes[0])
         }
-    }, [mountType, mountTypes])
+    }, [serveType, serveTypes])
 
     const failedQueries = useMemo(() => {
         const entries: Array<{ name: string; message: string }> = []
@@ -122,87 +139,44 @@ export function MountsNewPage() {
             })
         }
 
-        if (mountTypesQuery.isError) {
+        if (serveTypesQuery.isError) {
             entries.push({
-                name: 'Mount types',
+                name: 'Serve types',
                 message:
-                    mountTypesQuery.error instanceof Error
-                        ? mountTypesQuery.error.message
+                    serveTypesQuery.error instanceof Error
+                        ? serveTypesQuery.error.message
                         : 'Unknown error occurred',
             })
         }
 
         return entries
     }, [
-        mountTypesQuery.error,
-        mountTypesQuery.isError,
         optionsGetQuery.error,
         optionsGetQuery.isError,
         optionsInfoQuery.error,
         optionsInfoQuery.isError,
         remotesQuery.error,
         remotesQuery.isError,
+        serveTypesQuery.error,
+        serveTypesQuery.isError,
     ])
 
     const dependencyLoading =
         remotesQuery.isPending ||
         optionsInfoQuery.isPending ||
         optionsGetQuery.isPending ||
-        mountTypesQuery.isPending
+        serveTypesQuery.isPending
     const hasDependencyErrors = failedQueries.length > 0
 
-    const mountOptions = optionsInfoQuery.data?.mount ?? []
+    const serveOptions = serveType ? (optionsInfoQuery.data?.[serveType] ?? []) : []
     const vfsOptions = optionsInfoQuery.data?.vfs ?? []
     const filterOptions = optionsInfoQuery.data?.filter ?? []
     const configOptions = optionsInfoQuery.data?.main ?? []
 
-    const mountInitialValues = toRecord(optionsGetQuery.data?.mount)
+    const serveInitialValues = serveType ? toRecord(optionsGetQuery.data?.[serveType]) : {}
     const vfsInitialValues = toRecord(optionsGetQuery.data?.vfs)
     const filterInitialValues = toRecord(optionsGetQuery.data?.filter)
     const configInitialValues = toRecord(optionsGetQuery.data?.main)
-
-    const optionGroups = [
-        {
-            key: 'mount',
-            title: t('mountsNew.groupMount'),
-            description: t('mountsNew.groupMountDescription'),
-            options: mountOptions,
-            initialValues: mountInitialValues,
-            editedValues: editedMount,
-            setEditedValues: setEditedMount,
-            showAdvanced: showAdvanced.mount,
-        },
-        {
-            key: 'vfs',
-            title: t('mountsNew.groupVfs'),
-            description: t('mountsNew.groupVfsDescription'),
-            options: vfsOptions,
-            initialValues: vfsInitialValues,
-            editedValues: editedVfs,
-            setEditedValues: setEditedVfs,
-            showAdvanced: showAdvanced.vfs,
-        },
-        {
-            key: 'filter',
-            title: t('mountsNew.groupFilter'),
-            description: t('mountsNew.groupFilterDescription'),
-            options: filterOptions,
-            initialValues: filterInitialValues,
-            editedValues: editedFilter,
-            setEditedValues: setEditedFilter,
-            showAdvanced: showAdvanced.filter,
-        },
-        {
-            key: 'config',
-            title: t('mountsNew.groupConfig'),
-            description: t('mountsNew.groupConfigDescription'),
-            options: configOptions,
-            initialValues: configInitialValues,
-            editedValues: editedConfig,
-            setEditedValues: setEditedConfig,
-            showAdvanced: showAdvanced.config,
-        },
-    ] as const
 
     const retryFailedQueries = useCallback(() => {
         if (remotesQuery.isError) {
@@ -217,48 +191,48 @@ export function MountsNewPage() {
             void optionsGetQuery.refetch()
         }
 
-        if (mountTypesQuery.isError) {
-            void mountTypesQuery.refetch()
+        if (serveTypesQuery.isError) {
+            void serveTypesQuery.refetch()
         }
-    }, [mountTypesQuery, optionsGetQuery, optionsInfoQuery, remotesQuery])
+    }, [optionsGetQuery, optionsInfoQuery, remotesQuery, serveTypesQuery])
 
-    const mountMutation = useMutation({
+    const resolvedServeValues = useMemo(
+        () => ({ ...serveInitialValues, ...editedServe }),
+        [editedServe, serveInitialValues]
+    )
+
+    const serveMutation = useMutation({
         mutationFn: async () => {
             const normalizedRemoteName = remoteName.trim()
-            const normalizedMountPoint = mountPoint.trim()
-            const normalizedMountType = mountType.trim()
+            const normalizedServeType = serveType.trim()
+            const serveAddr = normalizeText(resolvedServeValues.addr).trim()
 
-            if (!normalizedRemoteName || !normalizedMountPoint) {
-                throw new Error(t('mountsNew.remoteAndMountRequired'))
-            }
-
-            if (mountTypes.length > 0 && !normalizedMountType) {
-                throw new Error(t('mountsNew.mountTypeRequiredError'))
+            if (!normalizedRemoteName || !normalizedServeType || !serveAddr) {
+                throw new Error(t('servesNew.requiredFields'))
             }
 
             const body: {
+                type: string
                 fs: string
-                mountPoint: string
-                mountType?: string
-                mountOpt?: Record<string, unknown>
-                vfsOpt?: Record<string, unknown>
+                addr: string
                 _filter?: Record<string, unknown>
                 _config?: Record<string, unknown>
-            } = {
+            } & Record<string, unknown> = {
+                type: normalizedServeType,
                 fs: composeFs(normalizedRemoteName, sourceSubpath),
-                mountPoint: normalizedMountPoint,
+                addr: serveAddr,
             }
 
-            if (normalizedMountType) {
-                body.mountType = normalizedMountType
+            const serveExtraOptions = Object.fromEntries(
+                Object.entries(editedServe).filter(([key]) => key !== 'addr')
+            )
+
+            for (const [key, value] of Object.entries(serveExtraOptions)) {
+                body[key] = value
             }
 
-            if (Object.keys(editedMount).length > 0) {
-                body.mountOpt = editedMount
-            }
-
-            if (Object.keys(editedVfs).length > 0) {
-                body.vfsOpt = editedVfs
+            for (const [key, value] of Object.entries(editedVfs)) {
+                body[key] = value
             }
 
             if (Object.keys(editedFilter).length > 0) {
@@ -269,56 +243,112 @@ export function MountsNewPage() {
                 body._config = editedConfig
             }
 
-            await rclone('/mount/mount', { body })
+            return await rclone('/serve/start', { body })
         },
-        onSuccess: () => {
-            toast.success(t('mountsNew.createSuccess'))
-            navigate('/mounts')
+        onSuccess: (result) => {
+            const id = toRecord(result).id
+            if (typeof id === 'string' && id.length > 0) {
+                toast.success(t('servesNew.startSuccessWithId', { id }))
+            } else {
+                toast.success(t('servesNew.startSuccess'))
+            }
+            navigate('/serves')
         },
         onError: (error) => {
             const message = error instanceof Error ? error.message : t('common.unknownError')
-            toast.error(t('mountsNew.createError', { message }))
+            toast.error(t('servesNew.createError', { message }))
         },
     })
+
+    const handleServeTypeChange = useCallback((nextType: string | null) => {
+        setServeType(nextType ?? '')
+        setEditedServe({})
+        setShowAdvanced((previous) => ({
+            ...previous,
+            serve: false,
+        }))
+    }, [])
 
     const handleReset = useCallback(() => {
         setRemoteName('')
         setSourceSubpath('')
-        setMountPoint('')
-        setMountType(mountTypes[0] ?? '')
+        setServeType(serveTypes[0] ?? '')
 
-        setEditedMount({})
+        setEditedServe({})
         setEditedVfs({})
         setEditedFilter({})
         setEditedConfig({})
 
         setShowAdvanced({
-            mount: false,
+            serve: false,
             vfs: false,
             filter: false,
             config: false,
         })
 
-        mountMutation.reset()
-    }, [mountMutation, mountTypes])
+        serveMutation.reset()
+    }, [serveMutation, serveTypes])
 
-    const isMountTypeRequired = mountTypes.length > 0
     const submitDisabled =
         dependencyLoading ||
         hasDependencyErrors ||
         remotes.length === 0 ||
         remoteName.trim().length === 0 ||
-        mountPoint.trim().length === 0 ||
-        (isMountTypeRequired && mountType.trim().length === 0) ||
-        mountMutation.isPending
+        serveType.trim().length === 0 ||
+        serveMutation.isPending
 
     const fsPreview = remoteName.trim() ? composeFs(remoteName.trim(), sourceSubpath) : ''
+
+    const groupEntries = [
+        {
+            key: 'serve',
+            title: serveType
+                ? t('servesNew.groupServeWithType', { type: serveType })
+                : t('servesNew.groupServe'),
+            description: t('servesNew.groupServeDescription'),
+            options: serveOptions,
+            initialValues: serveInitialValues,
+            editedValues: editedServe,
+            setEditedValues: setEditedServe,
+            showAdvanced: showAdvanced.serve,
+        },
+        {
+            key: 'vfs',
+            title: t('servesNew.groupVfs'),
+            description: t('servesNew.groupVfsDescription'),
+            options: vfsOptions,
+            initialValues: vfsInitialValues,
+            editedValues: editedVfs,
+            setEditedValues: setEditedVfs,
+            showAdvanced: showAdvanced.vfs,
+        },
+        {
+            key: 'filter',
+            title: t('servesNew.groupFilter'),
+            description: t('servesNew.groupFilterDescription'),
+            options: filterOptions,
+            initialValues: filterInitialValues,
+            editedValues: editedFilter,
+            setEditedValues: setEditedFilter,
+            showAdvanced: showAdvanced.filter,
+        },
+        {
+            key: 'config',
+            title: t('servesNew.groupConfig'),
+            description: t('servesNew.groupConfigDescription'),
+            options: configOptions,
+            initialValues: configInitialValues,
+            editedValues: editedConfig,
+            setEditedValues: setEditedConfig,
+            showAdvanced: showAdvanced.config,
+        },
+    ] as const
 
     return (
         <PageWrapper>
             <PageHeader
-                title={t('mountsNew.title')}
-                description={t('mountsNew.description')}
+                title={t('servesNew.title')}
+                description={t('servesNew.description')}
                 actions={
                     <Button type="button" variant="outline" onClick={handleReset}>
                         {t('common.reset')}
@@ -336,7 +366,7 @@ export function MountsNewPage() {
 
                     {hasDependencyErrors ? (
                         <Alert variant="destructive">
-                            <AlertTitle>{t('mountsNew.loadError')}</AlertTitle>
+                            <AlertTitle>{t('servesNew.loadError')}</AlertTitle>
                             <AlertDescription>
                                 <ul className="space-y-1">
                                     {failedQueries.map((entry) => (
@@ -363,9 +393,9 @@ export function MountsNewPage() {
                         <div className="space-y-4">
                             <Card>
                                 <CardHeader className="border-b">
-                                    <CardTitle>{t('mountsNew.sourceAndDestination')}</CardTitle>
+                                    <CardTitle>{t('servesNew.sourceAndProtocol')}</CardTitle>
                                     <CardDescription>
-                                        {t('mountsNew.sourceAndDestinationDescription')}
+                                        {t('servesNew.sourceAndProtocolDescription')}
                                     </CardDescription>
                                 </CardHeader>
                                 <CardContent className="pt-4">
@@ -409,11 +439,11 @@ export function MountsNewPage() {
                                         </Field>
 
                                         <Field>
-                                            <FieldLabel htmlFor="source-subpath">
+                                            <FieldLabel htmlFor="serve-source-subpath">
                                                 {t('common.sourceSubpath')}
                                             </FieldLabel>
                                             <Input
-                                                id="source-subpath"
+                                                id="serve-source-subpath"
                                                 value={sourceSubpath}
                                                 onChange={(event) =>
                                                     setSourceSubpath(event.target.value)
@@ -427,57 +457,27 @@ export function MountsNewPage() {
                                             <FieldDescription>
                                                 {fsPreview
                                                     ? t('common.resolvedFs', { fs: fsPreview })
-                                                    : t('mountsNew.leaveEmpty')}
+                                                    : t('servesNew.leaveEmpty')}
                                             </FieldDescription>
                                         </Field>
 
                                         <Field>
-                                            <FieldLabel htmlFor="mount-point">
-                                                {t('mountsNew.mountPoint')}
-                                            </FieldLabel>
-                                            <Input
-                                                id="mount-point"
-                                                value={mountPoint}
-                                                onChange={(event) =>
-                                                    setMountPoint(event.target.value)
-                                                }
-                                                placeholder={t('mountsNew.mountPointPlaceholder')}
-                                                required={true}
-                                                autoComplete="off"
-                                                autoCapitalize="off"
-                                                autoCorrect="off"
-                                                spellCheck={false}
-                                            />
-                                            {mountPoint.trim().length === 0 ? (
-                                                <FieldDescription className="text-destructive">
-                                                    {t('mountsNew.mountPointRequired')}
-                                                </FieldDescription>
-                                            ) : null}
-                                        </Field>
-
-                                        <Field>
-                                            <FieldLabel>{t('mountsNew.mountType')}</FieldLabel>
+                                            <FieldLabel>{t('servesNew.serveType')}</FieldLabel>
                                             <Combobox
-                                                items={mountTypes}
-                                                value={mountType || null}
-                                                onValueChange={(value) => setMountType(value ?? '')}
+                                                items={serveTypes}
+                                                value={serveType || null}
+                                                onValueChange={handleServeTypeChange}
                                                 itemToStringValue={(item) => item}
                                                 itemToStringLabel={(item) => item}
                                             >
                                                 <ComboboxInput
-                                                    placeholder={
-                                                        mountTypes.length > 0
-                                                            ? t('mountsNew.mountTypePlaceholder')
-                                                            : t(
-                                                                  'mountsNew.mountTypeOptionalPlaceholder'
-                                                              )
-                                                    }
+                                                    placeholder={t('servesNew.selectServeType')}
                                                     className="w-full"
                                                     showClear={true}
                                                 />
                                                 <ComboboxContent>
                                                     <ComboboxEmpty>
-                                                        {t('mountsNew.noMountTypes')}
+                                                        {t('servesNew.noServeTypes')}
                                                     </ComboboxEmpty>
                                                     <ComboboxList>
                                                         {(item: string) => (
@@ -488,10 +488,9 @@ export function MountsNewPage() {
                                                     </ComboboxList>
                                                 </ComboboxContent>
                                             </Combobox>
-                                            {isMountTypeRequired &&
-                                            mountType.trim().length === 0 ? (
+                                            {serveType.trim().length === 0 ? (
                                                 <FieldDescription className="text-destructive">
-                                                    {t('mountsNew.mountTypeRequired')}
+                                                    {t('servesNew.serveTypeRequired')}
                                                 </FieldDescription>
                                             ) : null}
                                         </Field>
@@ -503,7 +502,7 @@ export function MountsNewPage() {
                                 <Alert>
                                     <AlertTitle>{t('common.noRemotesTitle')}</AlertTitle>
                                     <AlertDescription>
-                                        {t('mountsNew.noRemotesDescription')}
+                                        {t('servesNew.noRemotesDescription')}
                                     </AlertDescription>
                                     <AlertAction>
                                         <Button
@@ -516,53 +515,64 @@ export function MountsNewPage() {
                                         </Button>
                                     </AlertAction>
                                 </Alert>
-                            ) : (
-                                optionGroups.map((group) => {
-                                    return (
-                                        <OptionGroupCard
-                                            key={group.key}
-                                            title={group.title}
-                                            description={group.description}
-                                            options={group.options}
-                                            initialValues={group.initialValues}
-                                            editedValues={group.editedValues}
-                                            setEditedValues={group.setEditedValues}
-                                            showAdvanced={group.showAdvanced}
-                                            onShowAdvancedChange={(value) =>
-                                                setShowAdvanced((previous) => ({
-                                                    ...previous,
-                                                    [group.key]: value,
-                                                }))
-                                            }
-                                            collapsed={collapsed[group.key]}
-                                            onCollapsedChange={(value) =>
-                                                setCollapsed((previous) => ({
-                                                    ...previous,
-                                                    [group.key]: value,
-                                                }))
-                                            }
-                                        />
-                                    )
-                                })
-                            )}
+                            ) : null}
+
+                            {serveTypes.length === 0 ? (
+                                <Alert variant="destructive">
+                                    <AlertTitle>{t('servesNew.noServeTypesTitle')}</AlertTitle>
+                                    <AlertDescription>
+                                        {t('servesNew.noServeTypesDescription')}
+                                    </AlertDescription>
+                                </Alert>
+                            ) : null}
+
+                            {serveTypes.length > 0
+                                ? groupEntries.map((group) => {
+                                      return (
+                                          <OptionGroupCard
+                                              key={group.key}
+                                              title={group.title}
+                                              description={group.description}
+                                              options={group.options}
+                                              initialValues={group.initialValues}
+                                              editedValues={group.editedValues}
+                                              setEditedValues={group.setEditedValues}
+                                              showAdvanced={group.showAdvanced}
+                                              onShowAdvancedChange={(value) =>
+                                                  setShowAdvanced((previous) => ({
+                                                      ...previous,
+                                                      [group.key]: value,
+                                                  }))
+                                              }
+                                              collapsed={collapsed[group.key]}
+                                              onCollapsedChange={(value) =>
+                                                  setCollapsed((previous) => ({
+                                                      ...previous,
+                                                      [group.key]: value,
+                                                  }))
+                                              }
+                                          />
+                                      )
+                                  })
+                                : null}
 
                             <div className="flex items-center justify-end gap-2 border-t pt-4">
                                 <Button
                                     type="button"
                                     variant="ghost"
-                                    disabled={mountMutation.isPending}
-                                    onClick={() => navigate('/mounts')}
+                                    disabled={serveMutation.isPending}
+                                    onClick={() => navigate('/serves')}
                                 >
                                     {t('common.cancel')}
                                 </Button>
                                 <Button
                                     type="button"
-                                    onClick={() => mountMutation.mutate()}
+                                    onClick={() => serveMutation.mutate()}
                                     disabled={submitDisabled}
                                 >
-                                    {mountMutation.isPending
-                                        ? t('common.creating')
-                                        : t('mountsNew.createMount')}
+                                    {serveMutation.isPending
+                                        ? t('servesNew.starting')
+                                        : t('servesNew.startServe')}
                                 </Button>
                             </div>
                         </div>

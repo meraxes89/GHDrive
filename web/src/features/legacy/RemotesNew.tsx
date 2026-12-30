@@ -1,40 +1,35 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import type { components } from 'rclone-openapi'
+import { useCallback, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { OptionField } from '@/components/OptionField'
+import { OptionField } from './OptionField'
 import { PageContent } from '@shared/layout/PageContent'
 import { PageHeader } from '@shared/layout/PageHeader'
 import { PageWrapper } from '@shared/layout/PageWrapper'
 import { Alert, AlertDescription, AlertTitle } from '@shared/ui/alert'
 import { Button } from '@shared/ui/button'
+import {
+    Combobox,
+    ComboboxContent,
+    ComboboxEmpty,
+    ComboboxInput,
+    ComboboxItem,
+    ComboboxList,
+} from '@shared/ui/combobox'
 import { Field, FieldGroup, FieldLabel } from '@shared/ui/field'
 import { Input } from '@shared/ui/input'
 import { Spinner } from '@shared/ui/spinner'
 import { useT } from '@shared/lib/i18n'
 import rclone from '@api/adapters/rc/client'
 
-export function RemotesEditPage() {
+export function RemotesNewPage() {
     const t = useT()
-    const { remoteName } = useParams<{ remoteName: string }>()
     const navigate = useNavigate()
     const queryClient = useQueryClient()
     const [config, setConfig] = useState<Record<string, unknown>>({})
     const [showMoreOptions, setShowMoreOptions] = useState(false)
-    const [initialized, setInitialized] = useState(false)
-
-    const remoteConfigQuery = useQuery({
-        queryKey: ['remotes', remoteName, 'config'] as const,
-        queryFn: async ({ queryKey: [, qRemoteName], signal }) => {
-            const response = await rclone('/config/get', {
-                body: { name: qRemoteName! },
-                signal,
-            })
-            return response
-        },
-        enabled: Boolean(remoteName),
-    })
 
     const backendsQuery = useQuery({
         queryKey: ['backends'],
@@ -45,24 +40,25 @@ export function RemotesEditPage() {
         staleTime: Infinity,
     })
 
-    const remoteType = remoteConfigQuery.data?.type
-
     const sortedEnrichedBackends = useMemo(() => {
         const backends = backendsQuery.data ?? []
+
         return backends
             .filter((backend) => !['uptobox', 'tardigrade'].includes(backend.Name))
             .sort((a, b) => a.Name.localeCompare(b.Name))
     }, [backendsQuery.data])
 
+    const remoteName = typeof config.name === 'string' ? config.name : ''
+    const selectedType = typeof config.type === 'string' ? config.type : undefined
+    const selectedProvider = typeof config.provider === 'string' ? config.provider : undefined
+
     const selectedBackend = useMemo(
         () =>
-            remoteType
-                ? (sortedEnrichedBackends.find((backend) => backend.Name === remoteType) ?? null)
+            selectedType
+                ? (sortedEnrichedBackends.find((backend) => backend.Name === selectedType) ?? null)
                 : null,
-        [remoteType, sortedEnrichedBackends]
+        [selectedType, sortedEnrichedBackends]
     )
-
-    const selectedProvider = typeof config.provider === 'string' ? config.provider : undefined
 
     const currentBackendFields = useMemo(
         () =>
@@ -81,7 +77,7 @@ export function RemotesEditPage() {
                       }
 
                       if (
-                          remoteType === 's3' &&
+                          selectedType === 's3' &&
                           selectedProvider === 'Other' &&
                           option.Provider.includes('!')
                       ) {
@@ -91,7 +87,7 @@ export function RemotesEditPage() {
                       return false
                   })
                 : [],
-        [selectedBackend, selectedProvider, remoteType]
+        [selectedBackend, selectedProvider, selectedType]
     )
 
     const normalFields = useMemo(
@@ -103,105 +99,176 @@ export function RemotesEditPage() {
         [currentBackendFields]
     )
 
-    // Pre-fill config from existing remote data once loaded
-    useEffect(() => {
-        if (remoteConfigQuery.data && selectedBackend && !initialized) {
-            const existing = remoteConfigQuery.data
-            const prefilled: Record<string, unknown> = {}
-
-            for (const [key, value] of Object.entries(existing)) {
-                if (key === 'type') continue
-
-                // Convert bool strings to actual booleans for bool fields
-                const fieldDef = selectedBackend.Options.find((o) => o.Name === key)
-                if (fieldDef?.Type === 'bool') {
-                    prefilled[key] = value === 'true'
-                } else {
-                    prefilled[key] = value
-                }
-            }
-
-            setConfig(prefilled)
-            setInitialized(true)
-        }
-    }, [remoteConfigQuery.data, selectedBackend, initialized])
-
-    const updateRemoteMutation = useMutation({
+    const createRemoteMutation = useMutation({
         mutationFn: async ({
             name,
+            type,
             parameters,
         }: {
             name: string
+            type: string
             parameters: Record<string, unknown>
         }) => {
-            await rclone('/config/update', {
-                body: { name, parameters },
+            await rclone('/config/create', {
+                body: { name, type, parameters },
             })
+
+            return name
         },
-        onSuccess: (_data, { name }) => {
-            toast.success(t('remotesEdit.updateSuccess', { name }))
-            queryClient.invalidateQueries({ queryKey: ['remotes'] })
+        onSuccess: async (name) => {
+            toast.success(t('remotesNew.createSuccess', { name }))
+            await queryClient.invalidateQueries({ queryKey: ['remotes'] })
+            setConfig({})
+            setShowMoreOptions(false)
             navigate('/remotes')
         },
         onError: (error) => {
             const errorMessage = error instanceof Error ? error.message : t('common.unknownError')
-            toast.error(t('remotesEdit.updateError', { message: errorMessage }))
+
+            if (errorMessage.includes('address already in use')) {
+                toast.error(t('remotesNew.oauthStuck'))
+            }
+
+            toast.error(t('remotesNew.createError', { message: errorMessage }))
         },
     })
 
-    const handleSave = useCallback(() => {
-        const parameters = { ...config }
-        updateRemoteMutation.mutate({ name: remoteName!, parameters })
-    }, [config, updateRemoteMutation, remoteName])
+    const handleTypeChange = useCallback(
+        (backend: components['schemas']['ConfigProvider'] | null) => {
+            const nextType = backend?.Name
+            setConfig((previous) => ({
+                name: previous.name,
+                type: nextType,
+            }))
+            setShowMoreOptions(false)
+        },
+        []
+    )
 
-    const isPending = remoteConfigQuery.isPending || backendsQuery.isPending
-    const isError = remoteConfigQuery.isError || backendsQuery.isError
-    const errorMessage =
-        remoteConfigQuery.error instanceof Error
-            ? remoteConfigQuery.error.message
-            : backendsQuery.error instanceof Error
-              ? backendsQuery.error.message
-              : 'Unknown error occurred'
-    const isReady = !isPending && !isError && remoteConfigQuery.data && selectedBackend
+    const handleReset = useCallback(() => {
+        setConfig({})
+        setShowMoreOptions(false)
+        createRemoteMutation.reset()
+    }, [createRemoteMutation])
+
+    const handleCreate = useCallback(() => {
+        if (!remoteName.trim() || !selectedType) {
+            return
+        }
+
+        const parameters = Object.fromEntries(
+            Object.entries(config).filter(([key]) => key !== 'name' && key !== 'type')
+        )
+
+        createRemoteMutation.mutate({
+            name: remoteName,
+            type: selectedType,
+            parameters,
+        })
+    }, [config, createRemoteMutation, remoteName, selectedType])
+
+    const canCreate =
+        remoteName.trim().length > 0 && Boolean(selectedType) && !createRemoteMutation.isPending
 
     return (
         <PageWrapper>
             <PageHeader
-                title={t('remotesEdit.title', { name: remoteName! })}
-                description={t('remotesEdit.description')}
+                title={t('remotesNew.title')}
+                description={t('remotesNew.description')}
+                actions={
+                    <Button type="button" variant="outline" onClick={handleReset}>
+                        {t('common.reset')}
+                    </Button>
+                }
             />
 
             <PageContent>
                 <div className="p-6 mt-6 border rounded-xl bg-card">
-                    {isPending ? (
+                    {backendsQuery.isPending ? (
                         <div className="flex items-center justify-center h-40">
                             <Spinner className="size-8" />
                         </div>
                     ) : null}
 
-                    {isError ? (
+                    {backendsQuery.isError ? (
                         <Alert variant="destructive">
-                            <AlertTitle>{t('remotesEdit.configLoadError')}</AlertTitle>
-                            <AlertDescription>{errorMessage}</AlertDescription>
+                            <AlertTitle>{t('remotesNew.providersLoadError')}</AlertTitle>
+                            <AlertDescription>
+                                {backendsQuery.error instanceof Error
+                                    ? backendsQuery.error.message
+                                    : t('common.unknownError')}
+                            </AlertDescription>
                         </Alert>
                     ) : null}
 
-                    {isReady ? (
+                    {!backendsQuery.isPending && !backendsQuery.isError ? (
                         <div className="space-y-6">
                             <FieldGroup>
                                 <Field>
                                     <FieldLabel htmlFor="remote-name">
-                                        {t('remotesEdit.name')}
+                                        {t('remotesNew.name')}
                                     </FieldLabel>
-                                    <Input id="remote-name" value={remoteName} disabled={true} />
+                                    <Input
+                                        id="remote-name"
+                                        name="name"
+                                        placeholder={t('remotesNew.namePlaceholder')}
+                                        value={remoteName}
+                                        onChange={(event) =>
+                                            setConfig((previous) => ({
+                                                ...previous,
+                                                name: event.target.value,
+                                            }))
+                                        }
+                                        required={true}
+                                        autoComplete="off"
+                                        autoCapitalize="off"
+                                        autoCorrect="off"
+                                        spellCheck={false}
+                                    />
                                 </Field>
 
                                 <Field>
-                                    <FieldLabel>{t('remotesEdit.type')}</FieldLabel>
-                                    <Input
-                                        value={selectedBackend.Description || remoteType!}
-                                        disabled={true}
-                                    />
+                                    <FieldLabel>{t('remotesNew.type')}</FieldLabel>
+                                    <Combobox
+                                        items={sortedEnrichedBackends}
+                                        value={selectedBackend}
+                                        onValueChange={handleTypeChange}
+                                        itemToStringValue={(backend) => backend.Name}
+                                        itemToStringLabel={(backend) =>
+                                            backend.Description || backend.Name
+                                        }
+                                    >
+                                        <ComboboxInput
+                                            placeholder={t('remotesNew.typePlaceholder')}
+                                            className="w-full"
+                                            showClear={true}
+                                        />
+                                        <ComboboxContent>
+                                            <ComboboxEmpty>
+                                                {t('remotesNew.backendEmptySearch')}
+                                            </ComboboxEmpty>
+                                            <ComboboxList>
+                                                {(
+                                                    backend: components['schemas']['ConfigProvider']
+                                                ) => (
+                                                    <ComboboxItem
+                                                        key={backend.Name}
+                                                        value={backend}
+                                                    >
+                                                        <div className="flex items-center justify-between w-full gap-4">
+                                                            <span>
+                                                                {backend.Description ||
+                                                                    backend.Name}
+                                                            </span>
+                                                            <span className="font-mono text-xs text-muted-foreground">
+                                                                {backend.Name}
+                                                            </span>
+                                                        </div>
+                                                    </ComboboxItem>
+                                                )}
+                                            </ComboboxList>
+                                        </ComboboxContent>
+                                    </Combobox>
                                 </Field>
 
                                 {normalFields.map((option) => (
@@ -270,18 +337,14 @@ export function RemotesEditPage() {
                                     type="button"
                                     variant="ghost"
                                     onClick={() => navigate('/remotes')}
-                                    disabled={updateRemoteMutation.isPending}
+                                    disabled={createRemoteMutation.isPending}
                                 >
                                     {t('common.cancel')}
                                 </Button>
-                                <Button
-                                    type="button"
-                                    onClick={handleSave}
-                                    disabled={updateRemoteMutation.isPending}
-                                >
-                                    {updateRemoteMutation.isPending
-                                        ? t('common.saving')
-                                        : t('common.saveChanges')}
+                                <Button type="button" onClick={handleCreate} disabled={!canCreate}>
+                                    {createRemoteMutation.isPending
+                                        ? t('common.creating')
+                                        : t('remotesNew.createRemote')}
                                 </Button>
                             </div>
                         </div>

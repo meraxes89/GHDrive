@@ -36,12 +36,11 @@ import {
 } from '@shared/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
 import { useT } from '@shared/lib/i18n'
-import { useStore } from '@app/session'
 import { cn } from '@shared/lib/ui'
 import rclone from '@api/adapters/rc/client'
 import { fetchRemotesList, fetchRemoteUsage, supportsAbout, type UsageStatus } from '@api/adapters/rc/usage'
 
-export function RemotesPage() {
+export function RemotesPage({ checkRemoteUsage = true }: { checkRemoteUsage?: boolean }) {
     const t = useT()
     const navigate = useNavigate()
     const queryClient = useQueryClient()
@@ -63,7 +62,6 @@ export function RemotesPage() {
         )
     }, [remotes, search])
 
-    const checkRemoteUsage = useStore((state) => state.checkRemoteUsage)
     const usageQueries = useQueries({
         queries: remotes.map((remote) => ({
             queryKey: ['remotes', 'usage', remote.name] as const,

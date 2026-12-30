@@ -5,7 +5,7 @@ import {
     normalizeText,
     OptionField,
     type OptionFieldOption,
-} from '@/components/OptionField'
+} from './OptionField'
 import { Button } from '@shared/ui/button'
 import {
     Card,

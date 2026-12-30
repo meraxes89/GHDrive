@@ -11,9 +11,9 @@ import {
     type LucideIcon,
     XIcon,
 } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
-import { Changelog } from '@/components/Changelog'
-import { toRecord } from '@/components/OptionField'
+import { useCallback, useMemo } from 'react'
+import { Changelog } from './Changelog'
+import { toRecord } from '@shared/lib/record'
 import { PageContent } from '@shared/layout/PageContent'
 import { PageHeader } from '@shared/layout/PageHeader'
 import { PageWrapper } from '@shared/layout/PageWrapper'
@@ -24,7 +24,6 @@ import { Spinner } from '@shared/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
 import { formatBytes, formatDuration, formatTime } from '@shared/lib/format'
 import { type TranslationKey, t as tStandalone, useT } from '@shared/lib/i18n'
-import { useStore } from '@app/session'
 import { cn } from '@shared/lib/ui'
 import rclone from '@api/adapters/rc/client'
 import { fetchJobsSnapshot, type JobRow } from '@api/adapters/rc/jobs'
@@ -50,7 +49,7 @@ const LINKS: readonly {
     { key: 'dashboard.linkBusiness', href: 'https://rclone.com/' },
 ]
 
-export function DashboardPage() {
+export function DashboardPage({ checkRemoteUsage = true }: { checkRemoteUsage?: boolean }) {
     const t = useT()
     const queryClient = useQueryClient()
     const sponsorQuery = useQuery({
@@ -67,7 +66,6 @@ export function DashboardPage() {
         queryFn: fetchRemotesList,
     })
     const remotesList = useMemo(() => remotesListQuery.data ?? [], [remotesListQuery.data])
-    const checkRemoteUsage = useStore((state) => state.checkRemoteUsage)
     const usageQueries = useQueries({
         queries: remotesList.map((remote) => ({
             queryKey: ['remotes', 'usage', remote.name] as const,
@@ -465,10 +463,7 @@ type ServeSummary = {
 
 function DashboardLink({ link }: { link: (typeof LINKS)[number] }) {
     const t = useT()
-    // Read once on mount so dismissing the banner doesn't recolor this link underneath
-    // the user — the accent shows up the next time the dashboard is opened.
-    const [bannerDismissed] = useState(() => useStore.getState().bannerDismissed)
-    const accent = link.accent && bannerDismissed
+    const accent = link.accent && true
     const Icon = link.icon ?? ExternalLinkIcon
 
     return (
@@ -525,7 +520,7 @@ function DiscordBanner() {
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t('common.dismiss')}
-                onClick={() => useStore.setState({ bannerDismissed: true })}
+                onClick={() => {}}
                 className="absolute top-1/2 right-2 -translate-y-1/2 text-white/75 hover:bg-white/15 hover:text-white dark:hover:bg-white/15"
             >
                 <XIcon />

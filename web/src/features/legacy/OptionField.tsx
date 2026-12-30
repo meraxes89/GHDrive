@@ -50,13 +50,7 @@ export function normalizeText(value: unknown) {
     return String(value)
 }
 
-export function toRecord(value: unknown) {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-        return value as Record<string, unknown>
-    }
-
-    return {}
-}
+export { toRecord } from '@shared/lib/record'
 
 function normalizeSubpath(value: string) {
     return value.trim().replace(/^\/+/, '')

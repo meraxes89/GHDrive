@@ -6,8 +6,6 @@ import { Button } from '@shared/ui/button'
 import { Card, CardContent, CardHeader } from '@shared/ui/card'
 import { Input } from '@shared/ui/input'
 import { useT } from '@shared/lib/i18n'
-import { clearPersistedQueryCache } from '@app/query'
-import { useStore } from '@app/session'
 import { isAuthFailureError, validateConnection } from '@api/adapters/rc/client'
 
 function parseBooleanParam(value: string | null): boolean | undefined {
@@ -20,17 +18,27 @@ function parseBooleanParam(value: string | null): boolean | undefined {
     return undefined
 }
 
-export function LoginPage() {
+export interface LoginPageProps {
+    storedUrl: string
+    storedUser: string
+    storedPass: string
+    onAuthenticated: (auth: { url: string; user: string; pass: string }) => void
+    onSetCheckRemoteUsage: (value: boolean) => void
+}
+
+export function LoginPage({
+    storedUrl,
+    storedUser,
+    storedPass,
+    onAuthenticated,
+    onSetCheckRemoteUsage,
+}: LoginPageProps) {
     const location = useLocation()
     const navigate = useNavigate()
 
-    const storedUrl = useStore((state) => state.url)
-    const storedUser = useStore((state) => state.user)
-    const storedPass = useStore((state) => state.pass)
-
-    const [url, setUrl] = useState(() => useStore.getState().url)
-    const [user, setUser] = useState(() => useStore.getState().user)
-    const [pass, setPass] = useState(() => useStore.getState().pass)
+    const [url, setUrl] = useState(storedUrl)
+    const [user, setUser] = useState(storedUser)
+    const [pass, setPass] = useState(storedPass)
 
     const [showPass, setShowPass] = useState(false)
     const [errorMessage, setErrorMessage] = useState('')
@@ -62,8 +70,7 @@ export function LoginPage() {
             setErrorMessage('')
         },
         onSuccess: (authFields) => {
-            clearPersistedQueryCache()
-            useStore.setState(authFields)
+            onAuthenticated(authFields)
             navigate('/', { replace: true })
         },
         onError: (error, variables) => {
@@ -84,9 +91,9 @@ export function LoginPage() {
     // loads and checks every remote. Without the param, the saved choice is left alone.
     useEffect(() => {
         if (loginSearchState.checkUsage !== undefined) {
-            useStore.setState({ checkRemoteUsage: loginSearchState.checkUsage })
+            onSetCheckRemoteUsage(loginSearchState.checkUsage)
         }
-    }, [loginSearchState.checkUsage])
+    }, [loginSearchState.checkUsage, onSetCheckRemoteUsage])
 
     useEffect(() => {
         if (loginSearchState.hasConnectionParams || appliedSearchParamsRef.current) {
