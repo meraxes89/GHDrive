@@ -72,6 +72,17 @@ func (s *Server) dispatchRC(w http.ResponseWriter, r *http.Request, call string,
 			},
 		})
 		return
+	case "config/get":
+		name := paramString(params, "name")
+		if name != VirtualRemoteName {
+			writeRCError(w, http.StatusNotFound, "unknown remote")
+			return
+		}
+		writeRCJSON(w, http.StatusOK, map[string]any{
+			"type":      "ghdrive",
+			"readWrite": s.cfg.ReadWrite,
+		})
+		return
 	case "core/disks":
 		disks := []map[string]any{}
 		if s.jail.Enabled() {
@@ -122,6 +133,12 @@ func (s *Server) dispatchRC(w http.ResponseWriter, r *http.Request, call string,
 		return
 
 	// Hardened ephemeral download bridge.
+	case "serve/list":
+		writeRCJSON(w, http.StatusOK, map[string]any{"list": s.serves.List()})
+		return
+	case "serve/types":
+		writeRCJSON(w, http.StatusOK, map[string]any{"types": []string{"http"}})
+		return
 	case "serve/start":
 		s.rcServeStart(w, params)
 		return

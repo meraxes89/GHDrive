@@ -125,6 +125,22 @@ func (m *EphemeralServeManager) Start(prefix string, tlsCfg *tls.Config) (id, ad
 	return id, addr, nil
 }
 
+// List returns snapshots of all currently active ephemeral serve instances.
+func (m *EphemeralServeManager) List() []map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]map[string]any, 0, len(m.active))
+	for _, es := range m.active {
+		out = append(out, map[string]any{
+			"id":     es.id,
+			"addr":   es.addr,
+			"type":   "http",
+			"params": map[string]any{"fs": VirtualRemoteName + ":" + es.prefix},
+		})
+	}
+	return out
+}
+
 // Stop shuts down an active ephemeral serve instance by ID.
 func (m *EphemeralServeManager) Stop(id string) error {
 	m.mu.Lock()

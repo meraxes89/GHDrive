@@ -66,10 +66,33 @@ func OpenBundleFS(overridePath string) (iofs.FS, func() error, error) {
 	return nil, nil, fmt.Errorf("gui: --gui-path must be a directory or .zip file: %q", overridePath)
 }
 
+// mobileResponsiveCSS patches upstream rclone-web v1.2.3 desktop-first layout
+// on narrow portrait phones (<= 768px) without modifying dist.zip.
+const mobileResponsiveCSS = `<style id="ghdrive-mobile-fix">
+@media (max-width: 768px) {
+  nav, header { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { display: block; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; white-space: nowrap; }
+  table thead, table tbody { display: table; width: max-content; min-width: 640px; }
+  table th, table td { min-width: 88px; }
+  table th:first-child, table td:first-child { min-width: 240px; max-width: 360px; white-space: normal; word-break: break-word; }
+}
+</style>`
+
 // NewSPAHandler returns an http.Handler that serves static bundle files and
 // falls back to index.html for client-side routes (e.g. /login, /remotes/*).
 func NewSPAHandler(srcFS iofs.FS) http.Handler {
 	fileServer := http.FileServer(http.FS(srcFS))
+	serveIndex := func(w http.ResponseWriter) {
+		raw, err := iofs.ReadFile(srcFS, "index.html")
+		if err != nil {
+			http.Error(w, "missing index.html", http.StatusInternalServerError)
+			return
+		}
+		patched := strings.Replace(string(raw), "</head>", mobileResponsiveCSS+"\n</head>", 1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write([]byte(patched))
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
@@ -92,6 +115,10 @@ func NewSPAHandler(srcFS iofs.FS) http.Handler {
 			http.Redirect(w, r, "/login?"+q.Encode(), http.StatusFound)
 			return
 		}
+		if clean == "index.html" {
+			serveIndex(w)
+			return
+		}
 		if info, err := iofs.Stat(srcFS, clean); err == nil && !info.IsDir() {
 			if strings.HasPrefix(clean, "assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -99,13 +126,7 @@ func NewSPAHandler(srcFS iofs.FS) http.Handler {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
-		// SPA fallback: serve index.html without mutating original request URL permanently.
-		r2 := r.Clone(r.Context())
-		u := *r.URL
-		u.Path = "/"
-		u.RawPath = ""
-		r2.URL = &u
-		w.Header().Set("Cache-Control", "no-cache")
-		fileServer.ServeHTTP(w, r2)
+		// SPA fallback: serve index.html with mobile CSS shim.
+		serveIndex(w)
 	})
 }
