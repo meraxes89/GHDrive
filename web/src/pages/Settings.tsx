@@ -28,7 +28,7 @@ import { Separator } from '@shared/ui/separator'
 import { Spinner } from '@shared/ui/spinner'
 import { Textarea } from '@shared/ui/textarea'
 import { t as tFn, useT } from '@shared/lib/i18n'
-import rclone, { rcloneUploadFile } from '@/rclone/client'
+import rclone, { rcloneUploadFile } from '@api/adapters/rc/client'
 
 function normalizeConfigPath(path: string) {
     return path.trim().replace(/\\/g, '/')

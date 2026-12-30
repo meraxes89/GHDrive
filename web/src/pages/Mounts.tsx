@@ -20,8 +20,8 @@ import {
 import { Spinner } from '@shared/ui/spinner'
 import { formatTime } from '@shared/lib/format'
 import { useT } from '@shared/lib/i18n'
-import rclone from '@/rclone/client'
-import { getRemoteName } from '@/rclone/utils'
+import rclone from '@api/adapters/rc/client'
+import { getRemoteName } from '@api/adapters/rc/utils'
 
 function formatUptime(value: string) {
     const mountedOn = new Date(value)

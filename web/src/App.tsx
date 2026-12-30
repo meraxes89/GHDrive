@@ -9,8 +9,9 @@ import { Switch } from '@shared/ui/switch'
 import { LANGUAGES, type Language, type TranslationKey, useT } from '@shared/lib/i18n'
 import { clearAuthSession, useStore } from '@/lib/store'
 import { cn } from '@shared/lib/ui'
-import rclone from '@/rclone/client'
-import { updateCheckQueryOptions } from '@/rclone/update'
+import rclone from '@api/adapters/rc/client'
+import { checkForUpdate } from '@api/adapters/rc/update'
+import { queryKeys } from '@api/queryKeys'
 
 const navItems: { key: TranslationKey; to: string; end?: boolean }[] = [
     { key: 'nav.remotes', to: '/remotes', end: true },
@@ -35,7 +36,13 @@ export function App() {
     const queryClient = useQueryClient()
     const hasAuthCredentials = useStore((state) => Boolean(state.user && state.pass))
 
-    const updateCheckQuery = useQuery(updateCheckQueryOptions())
+    const updateCheckQuery = useQuery({
+        queryKey: queryKeys.core.updateCheck(),
+        queryFn: checkForUpdate,
+        staleTime: 1000 * 60 * 60,
+        refetchInterval: 1000 * 60 * 60,
+        retry: false,
+    })
     useQuery({ queryKey: ['core', 'disks'], queryFn: () => rclone('/core/disks') })
 
     const latestVersion = useMemo(() => updateCheckQuery.data, [updateCheckQuery.data])

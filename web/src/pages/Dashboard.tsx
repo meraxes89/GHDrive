@@ -26,15 +26,15 @@ import { formatBytes, formatDuration, formatTime } from '@shared/lib/format'
 import { type TranslationKey, t as tStandalone, useT } from '@shared/lib/i18n'
 import { useStore } from '@/lib/store'
 import { cn } from '@shared/lib/ui'
-import rclone from '@/rclone/client'
-import { fetchJobsSnapshot, type JobRow } from '@/rclone/jobs'
+import rclone from '@api/adapters/rc/client'
+import { fetchJobsSnapshot, type JobRow } from '@api/adapters/rc/jobs'
 import {
     fetchRemotesList,
     fetchRemoteUsage,
     type RemoteWithUsage,
     supportsAbout,
-} from '@/rclone/usage'
-import { getRemoteName, getServeAuthLabel } from '@/rclone/utils'
+} from '@api/adapters/rc/usage'
+import { getRemoteName, getServeAuthLabel } from '@api/adapters/rc/utils'
 
 const DISCORD_URL = 'https://discord.gg/rclone'
 

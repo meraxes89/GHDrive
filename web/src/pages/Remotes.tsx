@@ -38,8 +38,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
 import { useT } from '@shared/lib/i18n'
 import { useStore } from '@/lib/store'
 import { cn } from '@shared/lib/ui'
-import rclone from '@/rclone/client'
-import { fetchRemotesList, fetchRemoteUsage, supportsAbout, type UsageStatus } from '@/rclone/usage'
+import rclone from '@api/adapters/rc/client'
+import { fetchRemotesList, fetchRemoteUsage, supportsAbout, type UsageStatus } from '@api/adapters/rc/usage'
 
 export function RemotesPage() {
     const t = useT()

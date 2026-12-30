@@ -12,8 +12,8 @@ import { Button } from '@shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@shared/ui/empty'
 import { Spinner } from '@shared/ui/spinner'
 import { useT } from '@shared/lib/i18n'
-import { fetchJobsSnapshot, stopJob } from '@/rclone/jobs'
-import { fetchRemotesList } from '@/rclone/usage'
+import { fetchJobsSnapshot, stopJob } from '@api/adapters/rc/jobs'
+import { fetchRemotesList } from '@api/adapters/rc/usage'
 
 export function TransfersPage() {
     const t = useT()

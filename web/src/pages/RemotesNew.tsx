@@ -22,7 +22,7 @@ import { Field, FieldGroup, FieldLabel } from '@shared/ui/field'
 import { Input } from '@shared/ui/input'
 import { Spinner } from '@shared/ui/spinner'
 import { useT } from '@shared/lib/i18n'
-import rclone from '@/rclone/client'
+import rclone from '@api/adapters/rc/client'
 
 export function RemotesNewPage() {
     const t = useT()

@@ -8,7 +8,7 @@ import { Input } from '@shared/ui/input'
 import { useT } from '@shared/lib/i18n'
 import { clearPersistedQueryCache } from '@/lib/query'
 import { useStore } from '@/lib/store'
-import { isAuthFailureError, validateConnection } from '@/rclone/client'
+import { isAuthFailureError, validateConnection } from '@api/adapters/rc/client'
 
 function parseBooleanParam(value: string | null): boolean | undefined {
     if (value === 'true') {

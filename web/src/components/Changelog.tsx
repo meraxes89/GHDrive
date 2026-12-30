@@ -13,7 +13,7 @@ import {
 import { Spinner } from '@shared/ui/spinner'
 import { useT } from '@shared/lib/i18n'
 import { cn } from '@shared/lib/ui'
-import rclone from '@/rclone/client'
+import rclone from '@api/adapters/rc/client'
 
 const CHANGELOG_SOURCE_URL =
     'https://raw.githubusercontent.com/rclone/rclone/refs/heads/master/docs/content/changelog.md'

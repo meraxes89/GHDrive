@@ -1,6 +1,6 @@
 import type { RCDData } from 'rclone-sdk'
 import { formatBytes, formatDuration } from '@shared/lib/format'
-import rclone from '@/rclone/client'
+import rclone from '@api/adapters/rc/client'
 
 type JobStatus = RCDData<'/job/status'>
 

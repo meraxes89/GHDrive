@@ -1,5 +1,8 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
+import { configureApiClient } from '@api/client'
+import { rcUploadTransport } from '@api/explorer'
+import { uploadQueue } from '@api/uploadQueue'
 import { type Language, setActiveLanguage } from '@shared/lib/i18n'
 import { clearPersistedQueryCache } from '@/lib/query'
 
@@ -69,3 +72,14 @@ export function clearAuthSession() {
     useStore.setState({ user: '', pass: '' })
     clearPersistedQueryCache()
 }
+
+configureApiClient({
+    getAuth: () => {
+        const { url, user, pass } = useStore.getState()
+        return { url, user, pass }
+    },
+    getLanguage: () => useStore.getState().language,
+    onAuthFailure: clearAuthSession,
+})
+
+uploadQueue.setTransport(rcUploadTransport)

@@ -77,8 +77,8 @@ import { formatBytes } from '@shared/lib/format'
 import { useT } from '@shared/lib/i18n'
 import { useStore } from '@/lib/store'
 import { cn } from '@shared/lib/ui'
-import rclone, { rcloneAsync } from '@/rclone/client'
-import { fetchLocalUsage, fetchRemotesList, fetchRemoteUsage } from '@/rclone/usage'
+import rclone, { rcloneAsync } from '@api/adapters/rc/client'
+import { fetchLocalUsage, fetchRemotesList, fetchRemoteUsage } from '@api/adapters/rc/usage'
 
 const IMAGE_EXTS = new Set([
     'jpg',

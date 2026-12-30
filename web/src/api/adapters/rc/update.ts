@@ -1,5 +1,4 @@
-import { queryOptions } from '@tanstack/react-query'
-import rclone from '@/rclone/client'
+import rclone from '@api/adapters/rc/client'
 
 const yoursRe = /yours:\s+(\S+)/
 const latestRe = /latest:\s+(\S+)/
@@ -24,18 +23,9 @@ function parseUpdateCheck(result: string) {
     return null
 }
 
-export function updateCheckQueryOptions() {
-    return queryOptions({
-        queryKey: ['core', 'updateCheck'],
-        queryFn: async () => {
-            const data = await rclone('/core/command', {
-                body: { command: 'selfupdate', arg: ['--check'] },
-            })
-
-            return parseUpdateCheck(typeof data === 'string' ? data : (data.result ?? ''))
-        },
-        staleTime: 1000 * 60 * 60,
-        refetchInterval: 1000 * 60 * 60,
-        retry: false,
+export async function checkForUpdate(): Promise<string | null> {
+    const data = await rclone('/core/command', {
+        body: { command: 'selfupdate', arg: ['--check'] },
     })
+    return parseUpdateCheck(typeof data === 'string' ? data : (data.result ?? ''))
 }

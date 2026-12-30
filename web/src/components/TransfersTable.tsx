@@ -15,7 +15,7 @@ import { formatBytes } from '@shared/lib/format'
 import type { TranslationKey } from '@shared/lib/i18n'
 import { useT } from '@shared/lib/i18n'
 import { cn } from '@shared/lib/ui'
-import type { JobRow } from '@/rclone/jobs'
+import type { JobRow } from '@api/adapters/rc/jobs'
 
 function getTransferredLabel(job: JobRow) {
     if (job.totalBytes > 0) {

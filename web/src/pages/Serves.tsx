@@ -28,8 +28,8 @@ import {
     TableRow,
 } from '@shared/ui/table'
 import { useT } from '@shared/lib/i18n'
-import rclone from '@/rclone/client'
-import { getRemoteName, getServeAuthLabel } from '@/rclone/utils'
+import rclone from '@api/adapters/rc/client'
+import { getRemoteName, getServeAuthLabel } from '@api/adapters/rc/utils'
 
 export function ServesPage() {
     const t = useT()
