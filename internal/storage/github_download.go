@@ -24,13 +24,13 @@ func (s *GitHubReleaseStore) List(ctx context.Context, volumeTag string) ([]Asse
 		if cached, ok := s.cache.getAssets(volumeTag); ok {
 			return cached, nil
 		}
-		vol, err := s.getReleaseByTag(ctx, volumeTag)
+		vol, err := getReleaseByTag(ctx, s.tr, s.owner, s.repo, volumeTag)
 		if err != nil {
 			return nil, err
 		}
 		s.cache.setVolume(vol)
 
-		rawAssets, err := s.listRawAssets(ctx, vol.ID)
+		rawAssets, err := listRawAssets(ctx, s.tr, s.owner, s.repo, vol.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -73,16 +73,16 @@ func (s *GitHubReleaseStore) Head(ctx context.Context, volumeTag, name string) (
 	return AssetInfo{}, fmt.Errorf("%w: %s/%s", ErrNotFound, volumeTag, name)
 }
 
-func (s *GitHubReleaseStore) listRawAssets(ctx context.Context, releaseID int64) ([]ghAsset, error) {
-	nextURL := fmt.Sprintf("%s/repos/%s/%s/releases/%d/assets?per_page=100", s.tr.apiBase, url.PathEscape(s.owner), url.PathEscape(s.repo), releaseID)
+func listRawAssets(ctx context.Context, tr *ghTransport, owner, repo string, releaseID int64) ([]ghAsset, error) {
+	nextURL := fmt.Sprintf("%s/repos/%s/%s/releases/%d/assets?per_page=100", tr.apiBase, url.PathEscape(owner), url.PathEscape(repo), releaseID)
 	seenID := make(map[int64]struct{})
 	var out []ghAsset
 
 	for page := 0; nextURL != "" && page < maxAssetPages; page++ {
-		if err := s.tr.validateSameAPIOrigin(nextURL); err != nil {
+		if err := tr.validateSameAPIOrigin(nextURL); err != nil {
 			return nil, err
 		}
-		resp, body, err := s.tr.doAPI(ctx, laneRead, http.MethodGet, nextURL, nil, "application/vnd.github+json")
+		resp, body, err := tr.doAPI(ctx, laneRead, http.MethodGet, nextURL, nil, "application/vnd.github+json")
 		if err != nil {
 			return nil, err
 		}

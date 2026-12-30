@@ -219,6 +219,26 @@ func (r *EntryRepo) LookupLiveEntryByHash(hash [32]byte) (FileEntry, bool, error
 	return FileEntry{}, false, nil
 }
 
+// ListDeviceLastHLC returns the highest observed HLC per device in applied_events.
+func (r *EntryRepo) ListDeviceLastHLC() (map[string]HLC, error) {
+	rows, err := r.db.Query(`SELECT device_id, MAX(hlc_packed) FROM applied_events GROUP BY device_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]HLC)
+	for rows.Next() {
+		var dev string
+		var hp int64
+		if err := rows.Scan(&dev, &hp); err != nil {
+			return nil, err
+		}
+		h, _ := UnpackHLC(uint64(hp))
+		out[dev] = h
+	}
+	return out, rows.Err()
+}
+
 // ProtectedBlobIDs returns the union of blob IDs referenced by live entries
 // (entry_blob_refs) and in-flight transfer_queue rows.
 func (r *EntryRepo) ProtectedBlobIDs() (map[[32]byte]struct{}, error) {
@@ -449,41 +469,4 @@ func (r *TransferRepo) AddBlobs(localPath, logicalPath, state string, refsBlob, 
 		ON CONFLICT(direction, logical_path) DO UPDATE SET state=excluded.state, refs_blob=excluded.refs_blob, done_chunks_blob=excluded.done_chunks_blob, updated_at=excluded.updated_at
 	`, localPath, logicalPath, state, refsBlob, doneChunksBlob, nowUnix())
 	return err
-}
-
-// QuarantineRepo owns quarantined_events persistence.
-type QuarantineRepo struct{ db *sql.DB }
-
-// Record persists a skipped event in quarantined_events.
-func (r *QuarantineRepo) Record(q QuarantinedEvent) error {
-	hp, err := q.HLC.PackInt64()
-	if err != nil {
-		return err
-	}
-	_, err = r.db.Exec(`
-		INSERT INTO quarantined_events(asset_name, release_tag, device_id, seq, hlc_packed, reason, detail, detected_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(asset_name) DO UPDATE SET reason=excluded.reason, detail=excluded.detail, detected_at=excluded.detected_at
-	`, q.AssetName, q.ReleaseTag, q.DeviceID, q.Seq, hp, q.Reason, q.Detail, q.DetectedAt)
-	return err
-}
-
-// List returns all quarantined events ordered by detection time.
-func (r *QuarantineRepo) List() ([]QuarantinedEvent, error) {
-	rows, err := r.db.Query(`SELECT asset_name, release_tag, device_id, seq, hlc_packed, reason, detail, detected_at FROM quarantined_events ORDER BY detected_at`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []QuarantinedEvent
-	for rows.Next() {
-		var q QuarantinedEvent
-		var hp int64
-		if err := rows.Scan(&q.AssetName, &q.ReleaseTag, &q.DeviceID, &q.Seq, &hp, &q.Reason, &q.Detail, &q.DetectedAt); err != nil {
-			return nil, err
-		}
-		q.HLC, _ = UnpackHLC(uint64(hp))
-		out = append(out, q)
-	}
-	return out, rows.Err()
 }

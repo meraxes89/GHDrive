@@ -74,8 +74,12 @@ func newRCAdapter(s *Server) *rcAdapter {
 			"operations/purge":      rcPurge,
 			"operations/movefile":   rcMoveFile,
 			"operations/copyfile":   rcCopyFile,
-			"sync/copy":             func(s *Server, w http.ResponseWriter, r *http.Request, p map[string]any) { rcSyncTransfer(s, w, r, p, false) },
-			"sync/move":             func(s *Server, w http.ResponseWriter, r *http.Request, p map[string]any) { rcSyncTransfer(s, w, r, p, true) },
+			"sync/copy": func(s *Server, w http.ResponseWriter, r *http.Request, p map[string]any) {
+				rcSyncTransfer(s, w, r, p, false)
+			},
+			"sync/move": func(s *Server, w http.ResponseWriter, r *http.Request, p map[string]any) {
+				rcSyncTransfer(s, w, r, p, true)
+			},
 		},
 	}
 }

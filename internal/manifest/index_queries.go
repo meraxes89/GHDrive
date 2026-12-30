@@ -133,3 +133,40 @@ func scanBlobs(rows *sql.Rows) ([]BlobRecord, error) {
 	}
 	return out, rows.Err()
 }
+
+// QuarantineRepo owns quarantined_events persistence.
+type QuarantineRepo struct{ db *sql.DB }
+
+// Record persists a skipped event in quarantined_events.
+func (r *QuarantineRepo) Record(q QuarantinedEvent) error {
+	hp, err := q.HLC.PackInt64()
+	if err != nil {
+		return err
+	}
+	_, err = r.db.Exec(`
+		INSERT INTO quarantined_events(asset_name, release_tag, device_id, seq, hlc_packed, reason, detail, detected_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(asset_name) DO UPDATE SET reason=excluded.reason, detail=excluded.detail, detected_at=excluded.detected_at
+	`, q.AssetName, q.ReleaseTag, q.DeviceID, q.Seq, hp, q.Reason, q.Detail, q.DetectedAt)
+	return err
+}
+
+// List returns all quarantined events ordered by detection time.
+func (r *QuarantineRepo) List() ([]QuarantinedEvent, error) {
+	rows, err := r.db.Query(`SELECT asset_name, release_tag, device_id, seq, hlc_packed, reason, detail, detected_at FROM quarantined_events ORDER BY detected_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []QuarantinedEvent
+	for rows.Next() {
+		var q QuarantinedEvent
+		var hp int64
+		if err := rows.Scan(&q.AssetName, &q.ReleaseTag, &q.DeviceID, &q.Seq, &hp, &q.Reason, &q.Detail, &q.DetectedAt); err != nil {
+			return nil, err
+		}
+		q.HLC, _ = UnpackHLC(uint64(hp))
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}

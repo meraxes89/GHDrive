@@ -175,7 +175,7 @@ func planGC(ctx context.Context, mgr *manifest.Manager, opts GCOptions, now time
 	var plan GCPlan
 
 	// Advisory device staleness report.
-	devHLCs, err := mgr.Index.ListDeviceLastHLC()
+	devHLCs, err := mgr.Index.Entries().ListDeviceLastHLC()
 	if err == nil {
 		for dev, h := range devHLCs {
 			age := time.Duration(0)

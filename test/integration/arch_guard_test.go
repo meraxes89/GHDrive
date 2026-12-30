@@ -18,32 +18,17 @@ const (
 	maxStructMethods = 18
 )
 
-// maxLOCAllowlist is a shrink-only ratchet for files exceeding maxGoFileLOC.
-// Refactored files must be removed; untouched Tier 3 files must not grow.
+// maxLOCAllowlist is a shrink-only ratchet for untouched Tier 3 files exceeding maxGoFileLOC.
+// Every Tier 1 & Tier 2 refactored module is permanently held strictly <= maxGoFileLOC.
 var maxLOCAllowlist = map[string]int{
-	"internal/storage/github.go":    1331,
-	"internal/manifest/index.go":    1320,
-	"internal/manifest/sync.go":     1136,
-	"internal/engine/uploader.go":   1123,
-	"internal/progress/renderer.go": 1100,
-	"internal/cli/wizard.go":        1085,
-	"internal/engine/engine.go":     980,
 	"internal/manifest/codec.go":    932,
 	"internal/engine/downloader.go": 633,
 	"internal/volume/gc.go":         565,
 	"internal/logx/handler.go":      544,
-	"internal/gui/rc_fs.go":         537,
-	"internal/gui/rc_server.go":     515,
 }
 
-// maxMethodAllowlist is a shrink-only ratchet for concrete structs exceeding maxStructMethods.
-var maxMethodAllowlist = map[string]int{
-	"internal/manifest.Index":             38,
-	"internal/gui.Server":                 27,
-	"internal/storage.GitHubReleaseStore": 25,
-	"internal/manifest.Manager":           23,
-	"internal/engine.Engine":              19,
-}
+// maxMethodAllowlist is empty: every concrete struct in the repository is <= maxStructMethods.
+var maxMethodAllowlist = map[string]int{}
 
 // pureFileForbiddenImports enforces structural isolation boundaries for decomposed modules.
 var pureFileForbiddenImports = map[string][]string{

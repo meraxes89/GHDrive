@@ -182,7 +182,7 @@ func (s *GitHubReleaseStore) resolveUploadCollision(
 		return AssetInfo{}, true, fmt.Errorf("%w: %s", ErrVolumeFull, msg)
 	}
 
-	rawAssets, err := s.listRawAssets(ctx, releaseID)
+	rawAssets, err := listRawAssets(ctx, s.tr, s.owner, s.repo, releaseID)
 	if err != nil {
 		return AssetInfo{}, true, err
 	}

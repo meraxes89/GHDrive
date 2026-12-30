@@ -39,18 +39,14 @@ const FORBIDDEN_API_PACKAGES = [
 
 const MAX_FILE_LOC = 350
 
-// Shrink-only LOC allowlist for files currently above MAX_FILE_LOC.
-// Refactored files must be removed; untouched legacy files must not grow.
+// Shrink-only LOC allowlist for untouched Tier 3 / legacy files above MAX_FILE_LOC.
+// Refactored Tier 1 modules (ExplorerPage, Dashboard, TransfersTable, rc/jobs) are held strictly <= 350 LOC.
 const MAX_LOC_ALLOWLIST = {
-    'features/dashboard/Dashboard.tsx': 804,
     'features/settings/Settings.tsx': 703,
     'features/legacy/ServesNew.tsx': 584,
     'features/legacy/MountsNew.tsx': 574,
-    'api/adapters/rc/jobs.ts': 444,
     'features/legacy/Remotes.tsx': 442,
-    'features/transfers/TransfersTable.tsx': 375,
     'features/dashboard/Changelog.tsx': 370,
-    'features/explorer/ExplorerPage.tsx': 361,
     'features/legacy/RemotesNew.tsx': 356,
 }
 

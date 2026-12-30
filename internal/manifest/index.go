@@ -338,26 +338,6 @@ func (idx *Index) BuildSeqSet() (SeqSet, error) {
 	return ss, rows.Err()
 }
 
-// ListDeviceLastHLC returns the highest observed HLC per device in applied_events.
-func (idx *Index) ListDeviceLastHLC() (map[string]HLC, error) {
-	rows, err := idx.db.Query(`SELECT device_id, MAX(hlc_packed) FROM applied_events GROUP BY device_id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make(map[string]HLC)
-	for rows.Next() {
-		var dev string
-		var hp int64
-		if err := rows.Scan(&dev, &hp); err != nil {
-			return nil, err
-		}
-		h, _ := UnpackHLC(uint64(hp))
-		out[dev] = h
-	}
-	return out, rows.Err()
-}
-
 // IsVolumeSealed reports whether a meta-<devID>-NNNNN release tag is sealed locally.
 func (idx *Index) IsVolumeSealed(releaseTag string) (bool, error) {
 	var one int

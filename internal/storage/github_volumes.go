@@ -24,7 +24,7 @@ func (s *GitHubReleaseStore) EnsureVolume(ctx context.Context, volumeTag string)
 		if v, ok := s.cache.getVolume(volumeTag); ok {
 			return v, nil
 		}
-		v, err := s.getReleaseByTag(ctx, volumeTag)
+		v, err := getReleaseByTag(ctx, s.tr, s.owner, s.repo, volumeTag)
 		if err == nil {
 			s.cache.setVolume(v)
 			return v, nil
@@ -34,10 +34,10 @@ func (s *GitHubReleaseStore) EnsureVolume(ctx context.Context, volumeTag string)
 		}
 
 		// Create release; handle concurrent 422 already_exists race.
-		v, err = s.createRelease(ctx, volumeTag)
+		v, err = createRelease(ctx, s.tr, s.owner, s.repo, volumeTag)
 		if err != nil {
 			if errors.Is(err, ErrAlreadyExists) {
-				v2, err2 := s.getReleaseByTag(ctx, volumeTag)
+				v2, err2 := getReleaseByTag(ctx, s.tr, s.owner, s.repo, volumeTag)
 				if err2 != nil {
 					return VolumeInfo{}, err2
 				}
@@ -119,11 +119,11 @@ func (s *GitHubReleaseStore) DeleteVolume(ctx context.Context, volumeTag string)
 	if err := ValidateVolumeTag(volumeTag); err != nil {
 		return err
 	}
-	vol, err := s.getReleaseByTag(ctx, volumeTag)
+	vol, err := getReleaseByTag(ctx, s.tr, s.owner, s.repo, volumeTag)
 	if err != nil {
 		return err
 	}
-	rawAssets, err := s.listRawAssets(ctx, vol.ID)
+	rawAssets, err := listRawAssets(ctx, s.tr, s.owner, s.repo, vol.ID)
 	if err != nil {
 		return err
 	}
@@ -149,9 +149,9 @@ func (s *GitHubReleaseStore) DeleteVolume(ctx context.Context, volumeTag string)
 	return nil
 }
 
-func (s *GitHubReleaseStore) getReleaseByTag(ctx context.Context, tag string) (VolumeInfo, error) {
-	endpoint := fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", s.tr.apiBase, url.PathEscape(s.owner), url.PathEscape(s.repo), url.PathEscape(tag))
-	resp, body, err := s.tr.doAPI(ctx, laneRead, http.MethodGet, endpoint, nil, "application/vnd.github+json")
+func getReleaseByTag(ctx context.Context, tr *ghTransport, owner, repo, tag string) (VolumeInfo, error) {
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", tr.apiBase, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(tag))
+	resp, body, err := tr.doAPI(ctx, laneRead, http.MethodGet, endpoint, nil, "application/vnd.github+json")
 	if err != nil {
 		return VolumeInfo{}, err
 	}
@@ -165,15 +165,15 @@ func (s *GitHubReleaseStore) getReleaseByTag(ctx context.Context, tag string) (V
 	return rel.toVolumeInfo(), nil
 }
 
-func (s *GitHubReleaseStore) createRelease(ctx context.Context, tag string) (VolumeInfo, error) {
+func createRelease(ctx context.Context, tr *ghTransport, owner, repo, tag string) (VolumeInfo, error) {
 	payload, _ := json.Marshal(map[string]any{
 		"tag_name":   tag,
 		"name":       tag,
 		"draft":      false,
 		"prerelease": false,
 	})
-	endpoint := fmt.Sprintf("%s/repos/%s/%s/releases", s.tr.apiBase, url.PathEscape(s.owner), url.PathEscape(s.repo))
-	resp, body, err := s.tr.doAPI(ctx, laneWrite, http.MethodPost, endpoint, payload, "application/vnd.github+json")
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/releases", tr.apiBase, url.PathEscape(owner), url.PathEscape(repo))
+	resp, body, err := tr.doAPI(ctx, laneWrite, http.MethodPost, endpoint, payload, "application/vnd.github+json")
 	if err != nil {
 		return VolumeInfo{}, err
 	}
