@@ -3,7 +3,6 @@ package serve
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -228,28 +227,16 @@ func buildHostAllowlist(addr string, extra []string) map[string]struct{} {
 func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// DNS rebinding guard: validate Host header hostname.
-		reqHost := r.Host
-		if h, _, err := net.SplitHostPort(reqHost); err == nil {
-			reqHost = h
-		}
-		reqHost = strings.ToLower(strings.Trim(reqHost, "[]"))
-		if _, ok := s.hosts[reqHost]; !ok {
+		if !CheckHostAllowed(r.Host, s.hosts) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
 
 		// Constant-time Basic Auth.
-		if s.hasAuth {
-			u, p, ok := r.BasicAuth()
-			uSum := sha256.Sum256([]byte(u))
-			pSum := sha256.Sum256([]byte(p))
-			uMatch := subtle.ConstantTimeCompare(uSum[:], s.userSum[:]) == 1
-			pMatch := subtle.ConstantTimeCompare(pSum[:], s.passSum[:]) == 1
-			if !ok || !uMatch || !pMatch {
-				w.Header().Set("WWW-Authenticate", `Basic realm="GHDrive"`)
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
+		if s.hasAuth && !ConstantTimeBasicAuth(r, s.userSum, s.passSum) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="GHDrive"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
 		}
 
 		next.ServeHTTP(w, r)

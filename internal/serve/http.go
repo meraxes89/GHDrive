@@ -2,13 +2,8 @@ package serve
 
 import (
 	_ "embed"
-	"encoding/hex"
-	"errors"
-	"fmt"
 	"html/template"
-	"mime"
 	"net/http"
-	"os"
 	"path"
 	"strings"
 
@@ -107,10 +102,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:")
-	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	ApplySecurityHeaders(w, "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:")
 	if r.Method == http.MethodHead {
 		return
 	}
@@ -120,34 +112,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveFileContent(w http.ResponseWriter, r *http.Request, logical string, ent manifest.FileEntry) {
-	rf, err := s.eng.OpenFile(r.Context(), logical, s.cache)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			http.NotFound(w, r)
-			return
-		}
-		http.Error(w, "failed to open file", http.StatusInternalServerError)
-		return
-	}
-	defer rf.Close()
-
-	base := path.Base(logical)
-	ct := mime.TypeByExtension(strings.ToLower(path.Ext(base)))
-	if ct == "" {
-		ct = "application/octet-stream"
-	}
-
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Type", ct)
-	w.Header().Set("ETag", fmt.Sprintf(`"%s"`, hex.EncodeToString(ent.ContentHash[:])))
-	w.Header().Set("Accept-Ranges", "bytes")
-
-	if isDangerousWebType(ct) {
-		w.Header().Set("Content-Security-Policy", "sandbox")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, sanitizeDispositionName(base)))
-	}
-
-	http.ServeContent(w, r, base, rf.ModTime(), rf)
+	ServeRemoteFile(w, r, s.eng, s.cache, logical, ent)
 }
 
 func isDangerousWebType(ct string) bool {
