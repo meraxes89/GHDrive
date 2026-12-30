@@ -9,8 +9,8 @@ const LoginPage = lazy(() => import('@/pages/Login').then((m) => ({ default: m.L
 const DashboardPage = lazy(() =>
     import('@/pages/Dashboard').then((m) => ({ default: m.DashboardPage }))
 )
-const RemotesDetailsPage = lazy(() =>
-    import('@/pages/RemotesDetails').then((m) => ({ default: m.RemotesDetailsPage }))
+const ExplorerPage = lazy(() =>
+    import('@features/explorer').then((m) => ({ default: m.ExplorerPage }))
 )
 const TransfersPage = lazy(() =>
     import('@/pages/Transfers').then((m) => ({ default: m.TransfersPage }))
@@ -88,8 +88,8 @@ export const router = createBrowserRouter([
                     { index: true, element: <DashboardPage /> },
                     { path: 'remotes', element: <RemotesPage /> },
                     { path: 'remotes/new', element: <RemotesNewPage /> },
-                    { path: 'remotes/:remoteName', element: <RemotesDetailsPage /> },
-                    { path: 'local', element: <RemotesDetailsPage /> },
+                    { path: 'remotes/:remoteName', element: <ExplorerPage /> },
+                    { path: 'local', element: <ExplorerPage /> },
                     { path: 'remotes/:remoteName/edit', element: <RemotesEditPage /> },
                     { path: 'mounts', element: <MountsPage /> },
                     { path: 'mounts/new', element: <MountsNewPage /> },
