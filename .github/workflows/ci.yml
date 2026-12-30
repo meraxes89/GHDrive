@@ -125,3 +125,38 @@ jobs:
           cache: true
       - name: Run pinned govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Architecture boundary & LOC check
+        run: npm run check:arch
+      - name: Biome lint
+        run: npm run lint
+      - name: Typecheck
+        run: npx tsc -b --noEmit
+      - name: Seam unit tests (Node test runner)
+        run: npm run test:unit
+      - name: Production build (no sourcemaps)
+        run: |
+          npm run build
+          if find dist -name '*.map' | grep -q .; then
+            echo "Forbidden sourcemap leaked into web/dist!"
+            exit 1
+          fi

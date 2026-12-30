@@ -9,6 +9,7 @@
         "preview": "vite preview",
         "lint": "biome check .",
         "check:arch": "node scripts/check-arch.mjs",
+        "test:unit": "node --import ./tests/register-aliases.mjs --test tests/seams.test.ts",
         "test": "npm run build && npx playwright test"
     },
     "dependencies": {
