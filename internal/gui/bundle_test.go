@@ -36,11 +36,18 @@ func TestEmbeddedBundleSHA256AndSPAFallback(t *testing.T) {
 		t.Fatalf("GET / unexpected: code=%d len=%d", rec.Code, rec.Body.Len())
 	}
 
-	// Client-side route falls back to index.html.
+	// /login without ?url= redirects to auto-attach same-origin ?url= (no secrets).
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if rec.Code != http.StatusFound || !strings.HasPrefix(rec.Header().Get("Location"), "/login?url=") {
+		t.Fatalf("GET /login redirect unexpected: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Client-side route with ?url= falls back to index.html.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login?url=http://127.0.0.1:8080", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<html") {
-		t.Fatalf("GET /login fallback unexpected: code=%d", rec.Code)
+		t.Fatalf("GET /login?url=... fallback unexpected: code=%d", rec.Code)
 	}
 
 	// POST to static handler rejected.

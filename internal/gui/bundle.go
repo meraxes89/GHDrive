@@ -80,6 +80,18 @@ func NewSPAHandler(srcFS iofs.FS) http.Handler {
 		if clean == "" || clean == "." {
 			clean = "index.html"
 		}
+		// rclone-web v1.2.3 has no URL input field on /login and requires ?url=.
+		// Auto-attach the same-origin URL (never any password/secret).
+		if clean == "login" && r.URL.Query().Get("url") == "" {
+			scheme := "http"
+			if r.TLS != nil {
+				scheme = "https"
+			}
+			q := r.URL.Query()
+			q.Set("url", scheme+"://"+r.Host)
+			http.Redirect(w, r, "/login?"+q.Encode(), http.StatusFound)
+			return
+		}
 		if info, err := iofs.Stat(srcFS, clean); err == nil && !info.IsDir() {
 			if strings.HasPrefix(clean, "assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

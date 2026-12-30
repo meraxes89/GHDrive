@@ -139,9 +139,10 @@ Pass --read-only to disable all vault mutations.`,
 					modeLabel = "read-only"
 				}
 
-				// Print login details once to stderr (never put ?pass= in browser argv or logs).
+				// Print login details once to stderr (include ?url= for rclone-web, never ?pass=).
+				loginURL := baseURL + "/login?url=" + baseURL
 				fmt.Fprintf(rc.streams.Err, "\nGHDrive Web GUI (%s, rclone-web v%s)\n", modeLabel, gui.EmbeddedGUIVersion())
-				fmt.Fprintf(rc.streams.Err, "  URL:  %s\n", baseURL)
+				fmt.Fprintf(rc.streams.Err, "  URL:  %s\n", loginURL)
 				fmt.Fprintf(rc.streams.Err, "  User: %s\n", cfg.User)
 				if gen := srv.EphemeralPassword(); gen != "" {
 					fmt.Fprintf(rc.streams.Err, "  Pass: %s  (one-time ephemeral session password)\n", gen)
@@ -151,7 +152,7 @@ Pass --read-only to disable all vault mutations.`,
 				fmt.Fprintln(rc.streams.Err, "Press Ctrl+C to stop.")
 
 				if !noOpenBrowser && canAutoOpenBrowser() {
-					_ = openBrowserURL(baseURL + "/login")
+					_ = openBrowserURL(loginURL)
 				}
 
 				<-cmd.Context().Done()
