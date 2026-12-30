@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/meraxes89/GHDrive/internal/crypto"
@@ -60,6 +62,66 @@ func (m *Manager) maxDrift() time.Duration {
 	return DefaultMaxDrift
 }
 
+// SyncPhase identifies the current stage of a manifest sync operation.
+type SyncPhase string
+
+const (
+	SyncPhaseListVolumes SyncPhase = "list_volumes"
+	SyncPhaseBootstrap   SyncPhase = "bootstrap"
+	SyncPhaseScanVolumes SyncPhase = "scan_volumes"
+	SyncPhaseReplay      SyncPhase = "replay"
+	SyncPhaseOutbox      SyncPhase = "outbox"
+)
+
+// SyncProgress reports immutable progress snapshots for a single sync call.
+type SyncProgress struct {
+	Phase      SyncPhase
+	Done       int
+	Total      int
+	BytesDone  int64
+	BytesTotal int64
+	Message    string
+}
+
+// SyncOptions configures a single SyncPull / Sync call without mutating Manager.
+type SyncOptions struct {
+	FullScan        bool
+	PrefetchWorkers int   // Default: 4 (clamped [1, 8])
+	MaxPrefetchRAM  int64 // Default: 32 MiB byte-bounded sliding window
+	ApplyBatchSize  int   // Default: 32 events per SQLite txn
+	OnProgress      func(SyncProgress)
+}
+
+const (
+	defaultSyncPrefetchWorkers = 4
+	maxSyncPrefetchWorkers     = 8
+	defaultSyncMaxPrefetchRAM  = int64(32 * 1024 * 1024)
+	defaultSyncApplyBatchSize  = 32
+	defaultSyncApplyBatchOps   = 2000
+	defaultSyncListWorkers     = 4
+)
+
+func (o SyncOptions) normalize() SyncOptions {
+	if o.PrefetchWorkers <= 0 {
+		o.PrefetchWorkers = defaultSyncPrefetchWorkers
+	} else if o.PrefetchWorkers > maxSyncPrefetchWorkers {
+		o.PrefetchWorkers = maxSyncPrefetchWorkers
+	}
+	if o.MaxPrefetchRAM <= 0 {
+		o.MaxPrefetchRAM = defaultSyncMaxPrefetchRAM
+	}
+	if o.ApplyBatchSize <= 0 {
+		o.ApplyBatchSize = defaultSyncApplyBatchSize
+	}
+	return o
+}
+
+func (o SyncOptions) emit(p SyncProgress) {
+	if o.OnProgress != nil {
+		o.OnProgress(p)
+	}
+}
+
 // SyncResult summarizes one Pull -> Merge -> Outbox Push sync pass.
 type SyncResult struct {
 	SnapshotsMerged int
@@ -73,25 +135,54 @@ type SyncResult struct {
 // SyncPull bootstraps/merges non-dominated snapshots and replays all un-applied
 // remote events (including OpBlobState) WITHOUT flushing local outbox_events.
 func (m *Manager) SyncPull(ctx context.Context) (SyncResult, error) {
+	return m.SyncPullWithOptions(ctx, SyncOptions{})
+}
+
+// SyncPullWithOptions runs SyncPull with immutable per-call SyncOptions.
+func (m *Manager) SyncPullWithOptions(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 	lk, err := AcquireLock(m.StateDir)
 	if err != nil {
 		return SyncResult{}, err
 	}
 	defer lk.Release()
-	return m.SyncPullWithLockHeld(ctx)
+	return m.SyncPullWithLockHeldOptions(ctx, opts)
 }
 
 // SyncPullWithLockHeld runs SyncPull assuming the caller already holds manifest.lock.
 func (m *Manager) SyncPullWithLockHeld(ctx context.Context) (SyncResult, error) {
+	return m.SyncPullWithLockHeldOptions(ctx, SyncOptions{})
+}
+
+// SyncPullWithLockHeldOptions runs SyncPull with immutable per-call SyncOptions
+// assuming the caller already holds manifest.lock.
+func (m *Manager) SyncPullWithLockHeldOptions(ctx context.Context, opts SyncOptions) (SyncResult, error) {
+	opts = opts.normalize()
 	var res SyncResult
 
-	snapsMerged, err := m.bootstrapSnapshotsLocked(ctx)
+	opts.emit(SyncProgress{Phase: SyncPhaseListVolumes, Message: "listing meta volumes"})
+	allVols, err := m.Store.ListVolumes(ctx, MetaTagPrefix)
+	if err != nil {
+		return res, err
+	}
+	var snapVols, eventVols []storage.VolumeInfo
+	for _, v := range allVols {
+		if v.Tag == VaultTag {
+			continue
+		}
+		if strings.HasPrefix(v.Tag, SnapTagPrefix) {
+			snapVols = append(snapVols, v)
+		} else {
+			eventVols = append(eventVols, v)
+		}
+	}
+
+	snapsMerged, err := m.bootstrapSnapshotsLocked(ctx, snapVols, opts)
 	if err != nil {
 		return res, err
 	}
 	res.SnapshotsMerged = snapsMerged
 
-	applied, quarantined, warnings, err := m.replayEventsLocked(ctx)
+	applied, quarantined, warnings, err := m.replayEventsLocked(ctx, eventVols, opts)
 	if err != nil {
 		return res, err
 	}
@@ -120,20 +211,33 @@ func (m *Manager) FlushOutbox(ctx context.Context) (int, error) {
 // Sync runs SyncPull followed by FlushOutbox so remote OpBlobState updates are
 // always observed before any queued offline outbox event is published.
 func (m *Manager) Sync(ctx context.Context) (SyncResult, error) {
+	return m.SyncWithOptions(ctx, SyncOptions{})
+}
+
+// SyncWithOptions runs Sync with immutable per-call SyncOptions.
+func (m *Manager) SyncWithOptions(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 	lk, err := AcquireLock(m.StateDir)
 	if err != nil {
 		return SyncResult{}, err
 	}
 	defer lk.Release()
-	return m.SyncWithLockHeld(ctx)
+	return m.SyncWithLockHeldOptions(ctx, opts)
 }
 
 // SyncWithLockHeld runs SyncPull then FlushOutbox assuming manifest.lock is held.
 func (m *Manager) SyncWithLockHeld(ctx context.Context) (SyncResult, error) {
-	res, err := m.SyncPullWithLockHeld(ctx)
+	return m.SyncWithLockHeldOptions(ctx, SyncOptions{})
+}
+
+// SyncWithLockHeldOptions runs SyncPull then FlushOutbox with immutable options
+// assuming manifest.lock is held.
+func (m *Manager) SyncWithLockHeldOptions(ctx context.Context, opts SyncOptions) (SyncResult, error) {
+	opts = opts.normalize()
+	res, err := m.SyncPullWithLockHeldOptions(ctx, opts)
 	if err != nil {
 		return res, err
 	}
+	opts.emit(SyncProgress{Phase: SyncPhaseOutbox, Message: "flushing outbox"})
 	pushed, err := m.flushOutboxLocked(ctx)
 	if err != nil {
 		return res, err
@@ -485,22 +589,41 @@ func (m *Manager) uploadOutboxRecord(ctx context.Context, rec OutboxRecord) (*Ev
 	return ev, nil
 }
 
-func (m *Manager) bootstrapSnapshotsLocked(ctx context.Context) (int, error) {
-	vols, err := m.Store.ListVolumes(ctx, SnapTagPrefix)
-	if err != nil {
-		return 0, err
+type countingReadCloser struct {
+	rc         io.ReadCloser
+	bytesRead  int64
+	lastEmitAt time.Time
+	onTick     func(n int64)
+}
+
+func (c *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := c.rc.Read(p)
+	if n > 0 {
+		c.bytesRead += int64(n)
+		if c.onTick != nil {
+			now := time.Now()
+			if err == io.EOF || now.Sub(c.lastEmitAt) >= 100*time.Millisecond {
+				c.lastEmitAt = now
+				c.onTick(c.bytesRead)
+			}
+		}
 	}
+	return n, err
+}
+
+func (c *countingReadCloser) Close() error { return c.rc.Close() }
+
+func (m *Manager) bootstrapSnapshotsLocked(ctx context.Context, vols []storage.VolumeInfo, opts SyncOptions) (int, error) {
 	if len(vols) == 0 {
 		return 0, nil
 	}
 
-	type rawSnap struct {
-		meta  SnapshotMeta
-		plain []byte
+	type snapAsset struct {
+		volTag string
+		asset  storage.AssetInfo
 	}
-	var all []SnapshotMeta
-	rawByName := make(map[string][]byte)
-
+	var snapAssets []snapAsset
+	var totalBytes int64
 	for _, v := range vols {
 		assets, err := m.Store.List(ctx, v.Tag)
 		if err != nil {
@@ -510,26 +633,61 @@ func (m *Manager) bootstrapSnapshotsLocked(ctx context.Context) (int, error) {
 			if _, _, _, ok := ParseSnapAssetName(a.Name); !ok {
 				continue
 			}
-			rc, _, err := m.Store.Get(ctx, v.Tag, a.Name)
-			if err != nil {
-				return 0, err
+			snapAssets = append(snapAssets, snapAsset{volTag: v.Tag, asset: a})
+			if a.Size > 0 {
+				totalBytes += a.Size
 			}
-			enc, err := io.ReadAll(rc)
-			_ = rc.Close()
-			if err != nil {
-				return 0, err
-			}
-			plain, err := DecryptMetaBlob(m.Keyring, "meta", a.Name, enc, MaxSnapPlainBytes)
-			if err != nil {
-				return 0, err
-			}
-			hdr, err := ReadSnapshotHeader(plain)
-			if err != nil {
-				return 0, err
-			}
-			all = append(all, SnapshotMeta{ReleaseTag: v.Tag, AssetName: a.Name, Header: hdr})
-			rawByName[a.Name] = plain
 		}
+	}
+	if len(snapAssets) == 0 {
+		return 0, nil
+	}
+
+	var all []SnapshotMeta
+	rawByName := make(map[string][]byte, len(snapAssets))
+	var doneBytes int64
+	for i, sa := range snapAssets {
+		rc, _, err := m.Store.Get(ctx, sa.volTag, sa.asset.Name)
+		if err != nil {
+			return 0, err
+		}
+		crc := &countingReadCloser{
+			rc: rc,
+			onTick: func(n int64) {
+				opts.emit(SyncProgress{
+					Phase:      SyncPhaseBootstrap,
+					Done:       i,
+					Total:      len(snapAssets),
+					BytesDone:  doneBytes + n,
+					BytesTotal: totalBytes,
+					Message:    fmt.Sprintf("downloading snapshot %s", sa.asset.Name),
+				})
+			},
+		}
+		enc, err := io.ReadAll(crc)
+		_ = crc.Close()
+		if err != nil {
+			return 0, err
+		}
+		doneBytes += int64(len(enc))
+		plain, err := DecryptMetaBlob(m.Keyring, "meta", sa.asset.Name, enc, MaxSnapPlainBytes)
+		if err != nil {
+			return 0, err
+		}
+		hdr, err := ReadSnapshotHeader(plain)
+		if err != nil {
+			return 0, err
+		}
+		all = append(all, SnapshotMeta{ReleaseTag: sa.volTag, AssetName: sa.asset.Name, Header: hdr})
+		rawByName[sa.asset.Name] = plain
+		opts.emit(SyncProgress{
+			Phase:      SyncPhaseBootstrap,
+			Done:       i + 1,
+			Total:      len(snapAssets),
+			BytesDone:  doneBytes,
+			BytesTotal: totalBytes,
+			Message:    fmt.Sprintf("loaded snapshot %s", sa.asset.Name),
+		})
 	}
 
 	selected := SelectNonDominatedSnapshots(all)
@@ -543,11 +701,7 @@ func (m *Manager) bootstrapSnapshotsLocked(ctx context.Context) (int, error) {
 	return merged, nil
 }
 
-func (m *Manager) replayEventsLocked(ctx context.Context) (applied, quarantined int, warnings []string, err error) {
-	vols, err := m.Store.ListVolumes(ctx, MetaTagPrefix)
-	if err != nil {
-		return 0, 0, nil, err
-	}
+func (m *Manager) replayEventsLocked(ctx context.Context, vols []storage.VolumeInfo, opts SyncOptions) (applied, quarantined int, warnings []string, err error) {
 	nowMS := m.now().UnixMilli()
 	maxDriftMS := m.maxDrift().Milliseconds()
 	purgeFloor, err := m.Index.GetPurgeFloorHLC()
@@ -555,37 +709,104 @@ func (m *Manager) replayEventsLocked(ctx context.Context) (applied, quarantined 
 		return 0, 0, nil, err
 	}
 
-	// Collect all unsealed per-device event volumes (exclude meta-vault & meta-snap-*).
+	// Pre-filter sealed_volumes before parallel Store.List.
 	var eventVols []storage.VolumeInfo
 	for _, v := range vols {
 		if v.Tag == VaultTag || strings.HasPrefix(v.Tag, SnapTagPrefix) {
 			continue
 		}
-		sealed, serr := m.Index.IsVolumeSealed(v.Tag)
-		if serr == nil && sealed {
-			continue
+		if !opts.FullScan {
+			if sealed, serr := m.Index.IsVolumeSealed(v.Tag); serr == nil && sealed {
+				continue
+			}
 		}
 		eventVols = append(eventVols, v)
 	}
+	if len(eventVols) == 0 {
+		return 0, 0, nil, nil
+	}
 	sort.Slice(eventVols, func(i, j int) bool { return eventVols[i].Tag < eventVols[j].Tag })
 
+	// Parallel bounded Store.List into pre-allocated volAssets[i].
+	volAssets := make([][]storage.AssetInfo, len(eventVols))
+	listWorkers := defaultSyncListWorkers
+	if listWorkers > len(eventVols) {
+		listWorkers = len(eventVols)
+	}
+	listCtx, cancelList := context.WithCancel(ctx)
+	defer cancelList()
+	var listWG sync.WaitGroup
+	var listErrOnce sync.Once
+	var listErr error
+	var listedCount atomic.Int64
+	listJobs := make(chan int, len(eventVols))
+	for i := range eventVols {
+		listJobs <- i
+	}
+	close(listJobs)
+	opts.emit(SyncProgress{
+		Phase:   SyncPhaseScanVolumes,
+		Done:    0,
+		Total:   len(eventVols),
+		Message: fmt.Sprintf("scanning %d meta volumes", len(eventVols)),
+	})
+	for w := 0; w < listWorkers; w++ {
+		listWG.Add(1)
+		go func() {
+			defer listWG.Done()
+			for idx := range listJobs {
+				if listCtx.Err() != nil {
+					return
+				}
+				assets, lerr := m.Store.List(listCtx, eventVols[idx].Tag)
+				if lerr != nil {
+					listErrOnce.Do(func() {
+						listErr = lerr
+						cancelList()
+					})
+					return
+				}
+				volAssets[idx] = assets
+				done := int(listedCount.Add(1))
+				opts.emit(SyncProgress{
+					Phase:   SyncPhaseScanVolumes,
+					Done:    done,
+					Total:   len(eventVols),
+					Message: fmt.Sprintf("scanning volumes (%d/%d)", done, len(eventVols)),
+				})
+			}
+		}()
+	}
+	listWG.Wait()
+	if listErr != nil {
+		return applied, quarantined, warnings, listErr
+	}
+
+	// Build already-quarantined lookup set so we don't re-download quarantined blobs.
+	quarantinedSet := make(map[string]struct{})
+	if qs, qerr := m.Index.ListQuarantined(); qerr == nil {
+		for _, q := range qs {
+			quarantinedSet[q.AssetName] = struct{}{}
+		}
+	}
+
 	type pendingAsset struct {
-		volTag string
-		name   string
-		hlc    HLC
-		devID  string
-		seq    uint64
+		volTag  string
+		name    string
+		estSize int64
+		hlc     HLC
+		devID   string
+		seq     uint64
 	}
 	var toApply []pendingAsset
 
-	for _, v := range eventVols {
-		assets, err := m.Store.List(ctx, v.Tag)
-		if err != nil {
-			return applied, quarantined, warnings, err
-		}
-		for _, a := range assets {
+	for i, v := range eventVols {
+		for _, a := range volAssets[i] {
 			hlc, devID, seq, ok := ParseEventAssetName(a.Name)
 			if !ok {
+				continue
+			}
+			if _, isQ := quarantinedSet[a.Name]; isQ {
 				continue
 			}
 			done, err := m.Index.HasAppliedEvent(devID, seq)
@@ -629,8 +850,16 @@ func (m *Manager) replayEventsLocked(ctx context.Context) (applied, quarantined 
 				quarantined++
 				continue
 			}
-			toApply = append(toApply, pendingAsset{volTag: v.Tag, name: a.Name, hlc: hlc, devID: devID, seq: seq})
+			est := a.Size
+			if est <= 0 {
+				est = 64 * 1024
+			}
+			toApply = append(toApply, pendingAsset{volTag: v.Tag, name: a.Name, estSize: est, hlc: hlc, devID: devID, seq: seq})
 		}
+	}
+
+	if len(toApply) == 0 {
+		return applied, quarantined, warnings, nil
 	}
 
 	sort.Slice(toApply, func(i, j int) bool {
@@ -641,59 +870,199 @@ func (m *Manager) replayEventsLocked(ctx context.Context) (applied, quarantined 
 		return toApply[i].seq < toApply[j].seq
 	})
 
-	for _, pa := range toApply {
-		rc, _, err := m.Store.Get(ctx, pa.volTag, pa.name)
-		if err != nil {
-			return applied, quarantined, warnings, err
-		}
-		enc, err := io.ReadAll(rc)
-		_ = rc.Close()
-		if err != nil {
-			return applied, quarantined, warnings, err
-		}
-		plain, err := DecryptMetaBlob(m.Keyring, "meta", pa.name, enc, MaxEventPlainBytes)
-		if err != nil {
-			_ = m.Index.QuarantineEvent(QuarantinedEvent{
-				AssetName:  pa.name,
-				ReleaseTag: pa.volTag,
-				DeviceID:   pa.devID,
-				Seq:        pa.seq,
-				HLC:        pa.hlc,
-				Reason:     "corrupt",
-				Detail:     err.Error(),
-				DetectedAt: m.now().Unix(),
-			})
-			quarantined++
-			continue
-		}
-		ev, err := DecodeEvent(plain)
-		if err != nil {
-			_ = m.Index.QuarantineEvent(QuarantinedEvent{
-				AssetName:  pa.name,
-				ReleaseTag: pa.volTag,
-				DeviceID:   pa.devID,
-				Seq:        pa.seq,
-				HLC:        pa.hlc,
-				Reason:     "corrupt",
-				Detail:     err.Error(),
-				DetectedAt: m.now().Unix(),
-			})
-			quarantined++
-			continue
-		}
-		curHLC, err := m.Index.GetLocalHLC()
-		if err != nil {
-			return applied, quarantined, warnings, err
-		}
-		nextHLC, err := Observe(curHLC, ev.HLC, nowMS)
-		if err != nil {
-			return applied, quarantined, warnings, err
-		}
-		if err := m.Index.ApplyEvent(pa.name, pa.volTag, ev, nextHLC); err != nil {
-			return applied, quarantined, warnings, err
-		}
-		applied++
+	// Byte-bounded sliding-window prefetch: workers download, close resp.Body immediately,
+	// and decrypt+decode GHM1 in parallel; consumer commits strictly in sorted order.
+	prefetchWorkers := opts.PrefetchWorkers
+	if prefetchWorkers > len(toApply) {
+		prefetchWorkers = len(toApply)
 	}
+	type prefetchedEvent struct {
+		pa       pendingAsset
+		ev       *Event
+		reserved int64
+		corrupt  bool
+		detail   string
+		err      error
+	}
+
+	fetchCtx, cancelFetch := context.WithCancel(ctx)
+	defer cancelFetch()
+
+	// Byte budget condition variable (always allows at least 1 event in flight).
+	var budgetMu sync.Mutex
+	budgetCond := sync.NewCond(&budgetMu)
+	var inFlightBytes int64
+	var inFlightCount int
+	acquireBudget := func(est int64) bool {
+		budgetMu.Lock()
+		defer budgetMu.Unlock()
+		for inFlightCount > 0 && inFlightBytes+est > opts.MaxPrefetchRAM && fetchCtx.Err() == nil {
+			budgetCond.Wait()
+		}
+		if fetchCtx.Err() != nil {
+			return false
+		}
+		inFlightBytes += est
+		inFlightCount++
+		return true
+	}
+	releaseBudget := func(est int64) {
+		budgetMu.Lock()
+		inFlightBytes -= est
+		inFlightCount--
+		budgetCond.Broadcast()
+		budgetMu.Unlock()
+	}
+	// Wake any waiter if fetchCtx is canceled.
+	wakeCancel := context.AfterFunc(fetchCtx, func() {
+		budgetMu.Lock()
+		budgetCond.Broadcast()
+		budgetMu.Unlock()
+	})
+	defer wakeCancel()
+
+	slotChs := make([]chan prefetchedEvent, len(toApply))
+	for i := range slotChs {
+		slotChs[i] = make(chan prefetchedEvent, 1)
+	}
+	var jobIdx atomic.Int64
+	var fetchWG sync.WaitGroup
+	for w := 0; w < prefetchWorkers; w++ {
+		fetchWG.Add(1)
+		go func() {
+			defer fetchWG.Done()
+			for {
+				idx := int(jobIdx.Add(1) - 1)
+				if idx >= len(toApply) || fetchCtx.Err() != nil {
+					return
+				}
+				pa := toApply[idx]
+				if !acquireBudget(pa.estSize) {
+					slotChs[idx] <- prefetchedEvent{pa: pa, err: fetchCtx.Err()}
+					return
+				}
+				rc, _, gerr := m.Store.Get(fetchCtx, pa.volTag, pa.name)
+				if gerr != nil {
+					releaseBudget(pa.estSize)
+					slotChs[idx] <- prefetchedEvent{pa: pa, err: gerr}
+					cancelFetch()
+					return
+				}
+				enc, rerr := io.ReadAll(rc)
+				_ = rc.Close()
+				if rerr != nil {
+					releaseBudget(pa.estSize)
+					slotChs[idx] <- prefetchedEvent{pa: pa, err: rerr}
+					cancelFetch()
+					return
+				}
+				plain, derr := DecryptMetaBlob(m.Keyring, "meta", pa.name, enc, MaxEventPlainBytes)
+				if derr != nil {
+					slotChs[idx] <- prefetchedEvent{pa: pa, reserved: pa.estSize, corrupt: true, detail: derr.Error()}
+					continue
+				}
+				ev, decErr := DecodeEvent(plain)
+				if decErr != nil {
+					slotChs[idx] <- prefetchedEvent{pa: pa, reserved: pa.estSize, corrupt: true, detail: decErr.Error()}
+					continue
+				}
+				slotChs[idx] <- prefetchedEvent{pa: pa, ev: ev, reserved: pa.estSize}
+			}
+		}()
+	}
+
+	opts.emit(SyncProgress{
+		Phase:   SyncPhaseReplay,
+		Done:    0,
+		Total:   len(toApply),
+		Message: fmt.Sprintf("replaying %d events", len(toApply)),
+	})
+
+	var batch []BatchEventItem
+	var batchOps int
+	curHLC, err := m.Index.GetLocalHLC()
+	if err != nil {
+		cancelFetch()
+		fetchWG.Wait()
+		return applied, quarantined, warnings, err
+	}
+	flushBatch := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if berr := m.Index.ApplyEventBatch(batch, curHLC); berr != nil {
+			return berr
+		}
+		applied += len(batch)
+		batch = batch[:0]
+		batchOps = 0
+		return nil
+	}
+
+	for i, ch := range slotChs {
+		pf := <-ch
+		if pf.reserved > 0 {
+			releaseBudget(pf.reserved)
+		}
+		if pf.err != nil {
+			cancelFetch()
+			fetchWG.Wait()
+			_ = flushBatch()
+			return applied, quarantined, warnings, pf.err
+		}
+		if pf.corrupt {
+			if ferr := flushBatch(); ferr != nil {
+				cancelFetch()
+				fetchWG.Wait()
+				return applied, quarantined, warnings, ferr
+			}
+			_ = m.Index.QuarantineEvent(QuarantinedEvent{
+				AssetName:  pf.pa.name,
+				ReleaseTag: pf.pa.volTag,
+				DeviceID:   pf.pa.devID,
+				Seq:        pf.pa.seq,
+				HLC:        pf.pa.hlc,
+				Reason:     "corrupt",
+				Detail:     pf.detail,
+				DetectedAt: m.now().Unix(),
+			})
+			quarantined++
+			continue
+		}
+		nextHLC, oerr := Observe(curHLC, pf.ev.HLC, nowMS)
+		if oerr != nil {
+			cancelFetch()
+			fetchWG.Wait()
+			_ = flushBatch()
+			return applied, quarantined, warnings, oerr
+		}
+		curHLC = nextHLC
+		batch = append(batch, BatchEventItem{
+			AssetName:  pf.pa.name,
+			ReleaseTag: pf.pa.volTag,
+			Event:      pf.ev,
+		})
+		batchOps += len(pf.ev.Ops)
+		if len(batch) >= opts.ApplyBatchSize || batchOps >= defaultSyncApplyBatchOps {
+			if ferr := flushBatch(); ferr != nil {
+				cancelFetch()
+				fetchWG.Wait()
+				return applied, quarantined, warnings, ferr
+			}
+		}
+		opts.emit(SyncProgress{
+			Phase:   SyncPhaseReplay,
+			Done:    i + 1,
+			Total:   len(toApply),
+			Message: fmt.Sprintf("applied %d/%d events (%d volumes)", applied+len(batch), len(toApply), len(eventVols)),
+		})
+	}
+	if ferr := flushBatch(); ferr != nil {
+		cancelFetch()
+		fetchWG.Wait()
+		return applied, quarantined, warnings, ferr
+	}
+	fetchWG.Wait()
 	return applied, quarantined, warnings, nil
 }
 

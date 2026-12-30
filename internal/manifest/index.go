@@ -354,14 +354,17 @@ func (idx *Index) BuildSeqSet() (SeqSet, error) {
 	return ss, rows.Err()
 }
 
+// BatchEventItem represents one validated event to apply inside a batched SQLite txn.
+type BatchEventItem struct {
+	AssetName  string
+	ReleaseTag string
+	Event      *Event
+}
+
 // ApplyEvent atomically applies a validated Event, updates entries,
 // blob_locations, entry_blob_refs, applied_events, and optionally local_hlc.
 func (idx *Index) ApplyEvent(assetName, releaseTag string, ev *Event, newLocalHLC HLC) error {
 	if err := ValidateEvent(ev); err != nil {
-		return err
-	}
-	hp, err := ev.HLC.PackInt64()
-	if err != nil {
 		return err
 	}
 	tx, err := idx.db.Begin()
@@ -370,6 +373,66 @@ func (idx *Index) ApplyEvent(assetName, releaseTag string, ev *Event, newLocalHL
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := applyEventTx(tx, assetName, releaseTag, ev); err != nil {
+		return err
+	}
+	if !newLocalHLC.IsZero() {
+		hx, err := newLocalHLC.Hex()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO meta_state(key, value) VALUES('local_hlc', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+			hx,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ApplyEventBatch atomically applies multiple validated events in a single
+// SQLite transaction (idempotent per (device_id, seq)) and advances local_hlc once.
+func (idx *Index) ApplyEventBatch(items []BatchEventItem, newLocalHLC HLC) error {
+	if len(items) == 0 {
+		return nil
+	}
+	for _, it := range items {
+		if err := ValidateEvent(it.Event); err != nil {
+			return err
+		}
+	}
+	tx, err := idx.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, it := range items {
+		if err := applyEventTx(tx, it.AssetName, it.ReleaseTag, it.Event); err != nil {
+			return err
+		}
+	}
+	if !newLocalHLC.IsZero() {
+		hx, err := newLocalHLC.Hex()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO meta_state(key, value) VALUES('local_hlc', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+			hx,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func applyEventTx(tx *sql.Tx, assetName, releaseTag string, ev *Event) error {
+	hp, err := ev.HLC.PackInt64()
+	if err != nil {
+		return err
+	}
 	// Idempotent check inside tx.
 	var exists int
 	err = tx.QueryRow(`SELECT 1 FROM applied_events WHERE device_id = ? AND seq = ?`, ev.DeviceID, ev.Seq).Scan(&exists)
@@ -457,21 +520,7 @@ func (idx *Index) ApplyEvent(assetName, releaseTag string, ev *Event, newLocalHL
 	); err != nil {
 		return err
 	}
-
-	if !newLocalHLC.IsZero() {
-		hx, err := newLocalHLC.Hex()
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(
-			`INSERT INTO meta_state(key, value) VALUES('local_hlc', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
-			hx,
-		); err != nil {
-			return err
-		}
-	}
-
-	return tx.Commit()
+	return nil
 }
 
 // ApplySnapshotStream merges a decoded snapshot's entries, blobs, PurgeFloorHLC,
