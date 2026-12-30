@@ -6,8 +6,8 @@ import { Button } from '@shared/ui/button'
 import { Card, CardContent, CardHeader } from '@shared/ui/card'
 import { Input } from '@shared/ui/input'
 import { useT } from '@shared/lib/i18n'
-import { clearPersistedQueryCache } from '@/lib/query'
-import { useStore } from '@/lib/store'
+import { clearPersistedQueryCache } from '@app/query'
+import { useStore } from '@app/session'
 import { isAuthFailureError, validateConnection } from '@api/adapters/rc/client'
 
 function parseBooleanParam(value: string | null): boolean | undefined {

@@ -1,12 +1,9 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { RouterProvider } from 'react-router-dom'
-import { Toaster } from '@shared/ui/sonner'
-import { TooltipProvider } from '@shared/ui/tooltip'
+import { AppProviders } from '@app/providers'
+import { router } from '@app/router'
 import './index.css'
-import { QueryClientProvider } from '@tanstack/react-query'
-import queryClient from '@/lib/query'
-import { router } from './router'
 
 function applyTheme() {
     const stored = localStorage.getItem('theme')
@@ -21,11 +18,8 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', app
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
-        <QueryClientProvider client={queryClient}>
-            <TooltipProvider>
-                <RouterProvider router={router} />
-                <Toaster />
-            </TooltipProvider>
-        </QueryClientProvider>
+        <AppProviders>
+            <RouterProvider router={router} />
+        </AppProviders>
     </StrictMode>
 )

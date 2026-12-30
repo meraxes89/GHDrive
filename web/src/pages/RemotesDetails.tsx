@@ -75,7 +75,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
 import { formatBytes } from '@shared/lib/format'
 import { useT } from '@shared/lib/i18n'
-import { useStore } from '@/lib/store'
+import { useStore } from '@app/session'
 import { cn } from '@shared/lib/ui'
 import rclone, { rcloneAsync } from '@api/adapters/rc/client'
 import { fetchLocalUsage, fetchRemotesList, fetchRemoteUsage } from '@api/adapters/rc/usage'

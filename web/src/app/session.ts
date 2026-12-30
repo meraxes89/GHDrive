@@ -2,9 +2,10 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { configureApiClient } from '@api/client'
 import { rcUploadTransport } from '@api/explorer'
+import { queryKeys } from '@api/queryKeys'
 import { uploadQueue } from '@api/uploadQueue'
+import queryClient, { clearPersistedQueryCache } from '@app/query'
 import { type Language, setActiveLanguage } from '@shared/lib/i18n'
-import { clearPersistedQueryCache } from '@/lib/query'
 
 type Store = {
     url: string
@@ -83,3 +84,8 @@ configureApiClient({
 })
 
 uploadQueue.setTransport(rcUploadTransport)
+uploadQueue.onBatchSettled((targetFs, targetPath) => {
+    void queryClient.invalidateQueries({
+        queryKey: queryKeys.explorer.list(targetFs, targetPath),
+    })
+})

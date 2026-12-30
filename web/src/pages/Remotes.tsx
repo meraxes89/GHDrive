@@ -36,7 +36,7 @@ import {
 } from '@shared/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
 import { useT } from '@shared/lib/i18n'
-import { useStore } from '@/lib/store'
+import { useStore } from '@app/session'
 import { cn } from '@shared/lib/ui'
 import rclone from '@api/adapters/rc/client'
 import { fetchRemotesList, fetchRemoteUsage, supportsAbout, type UsageStatus } from '@api/adapters/rc/usage'
