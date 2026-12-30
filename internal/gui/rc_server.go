@@ -335,8 +335,9 @@ func (s *Server) handleRCPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Constant-time Basic Auth.
+	// Omit WWW-Authenticate on JSON RC endpoints so browsers show rclone-web's
+	// own login form error instead of popping a duplicate native Basic Auth dialog.
 	if !serve.ConstantTimeBasicAuth(r, s.userSum, s.passSum) {
-		w.Header().Set("WWW-Authenticate", `Basic realm="GHDrive"`)
 		writeRCError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
