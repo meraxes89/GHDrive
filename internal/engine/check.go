@@ -76,6 +76,13 @@ func CheckDiff(ctx context.Context, idx *manifest.Index, opts CheckDiffOptions) 
 	}
 
 	prefix := normalizeRemotePrefix(opts.RemotePrefix)
+	if opts.OnProgress != nil {
+		opts.OnProgress(ProgressEvent{
+			Time:    nowFn(),
+			Phase:   "scan",
+			Message: "scanning local files",
+		})
+	}
 	scan, err := scanLocal(PushOptions{
 		LocalRoot:    opts.LocalRoot,
 		RemotePrefix: prefix,
@@ -83,6 +90,14 @@ func CheckDiff(ctx context.Context, idx *manifest.Index, opts CheckDiffOptions) 
 	}, filter)
 	if err != nil {
 		return rep, err
+	}
+	if opts.OnProgress != nil {
+		opts.OnProgress(ProgressEvent{
+			Time:      nowFn(),
+			Phase:     "scan",
+			FilesDone: len(scan.Files),
+			Message:   fmt.Sprintf("scanned %d local files", len(scan.Files)),
+		})
 	}
 	rep.Errors = append(rep.Errors, scan.Errors...)
 
@@ -134,6 +149,7 @@ func CheckDiff(ctx context.Context, idx *manifest.Index, opts CheckDiffOptions) 
 
 	seenRemote := make(map[string]struct{}, len(scan.Files))
 	checkItems := make([]CheckItem, 0, len(scan.Files))
+	var hashBytesTotal int64
 	for _, sf := range scan.Files {
 		ent, ok := remoteMap[sf.LogicalPath]
 		if !ok {
@@ -141,6 +157,10 @@ func CheckDiff(ctx context.Context, idx *manifest.Index, opts CheckDiffOptions) 
 			continue
 		}
 		seenRemote[sf.LogicalPath] = struct{}{}
+		// Only count bytes that will actually be hashed in CheckModeHash.
+		if opts.Mode == CheckModeHash && sf.Size == ent.Size && sf.Size > 0 {
+			hashBytesTotal += sf.Size
+		}
 		checkItems = append(checkItems, CheckItem{
 			LocalPath:   sf.LocalPath,
 			LogicalPath: relDisplayPath(prefix, sf.LogicalPath),
@@ -157,17 +177,24 @@ func CheckDiff(ctx context.Context, idx *manifest.Index, opts CheckDiffOptions) 
 		}
 	}
 
+	workers := opts.Checkers
+	if workers <= 0 {
+		workers = DetectDeviceProfile().CheckWorkers
+	}
 	cfg := CheckConfig{
-		Direction:   CheckPush, // strictly read-only on local disk
-		Workers:     opts.Checkers,
-		MtimeWindow: opts.MtimeTolerance,
-		HashKey:     opts.HashKey,
-		DryRun:      true,
-		Overwrite:   true,
-		PauseWait:   opts.PauseWait,
-		OnProgress:  opts.OnProgress,
-		Logger:      opts.Logger,
-		Now:         nowFn,
+		Direction:       CheckPush, // strictly read-only on local disk
+		Workers:         workers,
+		HashConcurrency: defaultHashConcurrency(workers),
+		MtimeWindow:     opts.MtimeTolerance,
+		HashKey:         opts.HashKey,
+		BytesTotal:      hashBytesTotal,
+		InitialMissing:  len(rep.MissingOnDst) + len(rep.MissingOnSrc),
+		DryRun:          true,
+		Overwrite:       true,
+		PauseWait:       opts.PauseWait,
+		OnProgress:      opts.OnProgress,
+		Logger:          opts.Logger,
+		Now:             nowFn,
 	}
 	switch opts.Mode {
 	case CheckModeHash:

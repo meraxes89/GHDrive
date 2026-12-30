@@ -62,6 +62,8 @@ type CheckConfig struct {
 	Overwrite       bool
 	DryRun          bool
 	HashKey         [32]byte
+	BytesTotal      int64 // Optional exact total bytes expected to be hashed (0 -> count mode)
+	InitialMissing  int   // Optional pre-known missing file count for live diff message
 	PauseWait       func(context.Context) error
 	OnProgress      func(ProgressEvent)
 	Logger          *slog.Logger
@@ -138,8 +140,59 @@ func CheckPool(ctx context.Context, items []CheckItem, cfg CheckConfig) []CheckO
 	hashSem := make(chan struct{}, hashConc)
 	var checked atomic.Int64
 	var bytesHashed atomic.Int64
+	var matchCount atomic.Int64
+	var differCount atomic.Int64
 	var warnChtimesOnce sync.Once
 	total := len(items)
+
+	formatMsg := func() string {
+		return fmt.Sprintf("match %d • differ %d • missing %d",
+			matchCount.Load(), differCount.Load(), cfg.InitialMissing)
+	}
+
+	if cfg.OnProgress != nil {
+		cfg.OnProgress(ProgressEvent{
+			Time:        cfg.Now(),
+			Phase:       "check",
+			BytesDone:   0,
+			BytesTotal:  cfg.BytesTotal,
+			FilesDone:   0,
+			FilesTotal:  total,
+			ChecksDone:  0,
+			ChecksTotal: total,
+			Message:     formatMsg(),
+		})
+	}
+
+	var onDelta func(it CheckItem, delta, fileDone int64, done bool)
+	if cfg.OnProgress != nil {
+		onDelta = func(it CheckItem, delta, fileDone int64, done bool) {
+			bh := bytesHashed.Add(delta)
+			if cfg.BytesTotal > 0 && bh > cfg.BytesTotal {
+				bh = cfg.BytesTotal
+			}
+			state := "active"
+			if done {
+				state = "done"
+			}
+			cfg.OnProgress(ProgressEvent{
+				Time:           cfg.Now(),
+				Phase:          "check",
+				LogicalPath:    it.LogicalPath,
+				BytesDone:      bh,
+				BytesTotal:     cfg.BytesTotal,
+				FilesDone:      int(checked.Load()),
+				FilesTotal:     total,
+				ChecksDone:     int(checked.Load()),
+				ChecksTotal:    total,
+				ItemID:         it.LogicalPath,
+				ItemState:      state,
+				ItemBytesDone:  fileDone,
+				ItemBytesTotal: it.Remote.Size,
+				Message:        formatMsg(),
+			})
+		}
+	}
 
 	jobs := make(chan int, workers*2)
 	var wg sync.WaitGroup
@@ -153,20 +206,33 @@ func CheckPool(ctx context.Context, items []CheckItem, cfg CheckConfig) []CheckO
 					continue
 				}
 				it := items[idx]
-				out := checkOne(ctx, it, cfg, hashSem, &warnChtimesOnce)
+				out := checkOne(ctx, it, cfg, hashSem, &warnChtimesOnce, onDelta)
 				outcomes[idx] = out
+				switch out.Decision {
+				case DecisionSkipFast, DecisionSkipHash:
+					matchCount.Add(1)
+				case DecisionTransfer, DecisionSkipConflict:
+					differCount.Add(1)
+				}
 				done := int(checked.Add(1))
-				bh := bytesHashed.Add(out.BytesHashed)
+				bh := bytesHashed.Load()
+				if cfg.BytesTotal > 0 && bh > cfg.BytesTotal {
+					bh = cfg.BytesTotal
+				}
 				if cfg.OnProgress != nil {
 					cfg.OnProgress(ProgressEvent{
 						Time:        cfg.Now(),
 						Phase:       "check",
 						LogicalPath: it.LogicalPath,
 						BytesDone:   bh,
+						BytesTotal:  cfg.BytesTotal,
 						FilesDone:   done,
 						FilesTotal:  total,
 						ChecksDone:  done,
 						ChecksTotal: total,
+						ItemID:      it.LogicalPath,
+						ItemState:   "done",
+						Message:     formatMsg(),
 					})
 				}
 			}
@@ -199,7 +265,12 @@ func checkOne(
 	cfg CheckConfig,
 	hashSem chan struct{},
 	warnChtimesOnce *sync.Once,
+	onDelta ...func(CheckItem, int64, int64, bool),
 ) CheckOutcome {
+	var deltaFn func(CheckItem, int64, int64, bool)
+	if len(onDelta) > 0 {
+		deltaFn = onDelta[0]
+	}
 	// Push with no remote entry must always upload.
 	if cfg.Direction == CheckPush && !it.HasRemote {
 		return CheckOutcome{Decision: DecisionTransfer}
@@ -272,7 +343,16 @@ func checkOne(
 		return CheckOutcome{Decision: DecisionError, Err: ctx.Err()}
 	}
 
-	gotHash, nBytes, herr := hashLocalFileCtx(ctx, it.LocalPath, cfg.HashKey, cfg.PauseWait)
+	var tickFn func(delta, fileDone int64)
+	if deltaFn != nil {
+		tickFn = func(delta, fileDone int64) {
+			deltaFn(it, delta, fileDone, false)
+		}
+	}
+	gotHash, nBytes, herr := hashLocalFileCtx(ctx, it.LocalPath, cfg.HashKey, cfg.PauseWait, tickFn)
+	if deltaFn != nil {
+		deltaFn(it, 0, nBytes, true)
+	}
 	if herr != nil {
 		if errors.Is(herr, os.ErrNotExist) || errors.Is(herr, ErrSourceMutated) {
 			return CheckOutcome{Decision: DecisionTransfer, BytesHashed: nBytes}
@@ -307,13 +387,19 @@ func healMtime(localPath string, modTimeNS int64, cfg CheckConfig, warnOnce *syn
 }
 
 // hashLocalFileCtx streams localPath through keyed BLAKE3-256 using a pooled
-// 128 KiB buffer, checking ctx.Done() and PauseWait between every read chunk.
+// 128 KiB buffer, checking ctx.Done() and PauseWait between every read chunk,
+// and optionally emits throttled intra-file byte deltas.
 func hashLocalFileCtx(
 	ctx context.Context,
 	localPath string,
 	hashKey [32]byte,
 	pauseWait func(context.Context) error,
+	onDelta ...func(delta, fileDone int64),
 ) ([32]byte, int64, error) {
+	var tick func(delta, fileDone int64)
+	if len(onDelta) > 0 {
+		tick = onDelta[0]
+	}
 	f, err := os.Open(localPath)
 	if err != nil {
 		return [32]byte{}, 0, err
@@ -334,17 +420,31 @@ func hashLocalFileCtx(
 	buf := *bufPtr
 	defer checkBufPool.Put(bufPtr)
 
-	var total int64
+	var total, pendingDelta int64
+	var lastEmit time.Time
+	flushTick := func() {
+		if tick != nil && pendingDelta > 0 {
+			tick(pendingDelta, total)
+			pendingDelta = 0
+			lastEmit = time.Now()
+		}
+	}
 	for {
 		if err := pauseIfNeeded(ctx, pauseWait); err != nil {
+			flushTick()
 			return [32]byte{}, total, err
 		}
 		n, rerr := f.Read(buf)
 		if n > 0 {
 			_, _ = h.Write(buf[:n])
 			total += int64(n)
+			pendingDelta += int64(n)
+			if tick != nil && time.Since(lastEmit) >= 100*time.Millisecond {
+				flushTick()
+			}
 		}
 		if rerr != nil {
+			flushTick()
 			if rerr == io.EOF {
 				break
 			}
