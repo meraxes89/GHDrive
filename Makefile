@@ -7,7 +7,7 @@ LDFLAGS    := -s -w \
 	-X $(MODULE)/internal/cli.buildCommit=$(COMMIT) \
 	-X $(MODULE)/internal/cli.buildDate=$(BUILD_DATE)
 
-.PHONY: fmt-check vet mod-check test test-race build cross smoke-compile clean
+.PHONY: fmt-check vet mod-check test test-race build cross smoke-compile web-build clean
 
 fmt-check:
 	@test -z "$$(gofmt -l .)" || (echo "unformatted files:" && gofmt -l . && exit 1)
@@ -42,5 +42,9 @@ cross:
 smoke-compile:
 	go test -tags=live -c -o /dev/null ./test/smoke/...
 
+web-build:
+	cd web && npm run build
+	python3 -c 'import hashlib, pathlib, zipfile; root = pathlib.Path("web/dist"); out = pathlib.Path("internal/gui/dist.zip"); files = sorted(p for p in root.rglob("*") if p.is_file()); zf = zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9); [zf.writestr(zipfile.ZipInfo(p.relative_to(root).as_posix(), (2026, 1, 1, 0, 0, 0)), p.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9) for p in files]; zf.close(); print("dist.zip bytes:", out.stat().st_size, "sha256:", hashlib.sha256(out.read_bytes()).hexdigest())'
+
 clean:
-	rm -rf bin dist
+	rm -rf bin dist web/dist
