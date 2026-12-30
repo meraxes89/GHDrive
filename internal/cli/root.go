@@ -316,6 +316,7 @@ func newRootCommand(rc *rootContext) *cobra.Command {
 		newCheckCmd(rc),
 		newSelfUpdateCmd(rc),
 		newServeCmd(rc),
+		newGUICmd(rc),
 		newLsCmd(rc),
 		newDuCmd(rc),
 		newTreeCmd(rc),
