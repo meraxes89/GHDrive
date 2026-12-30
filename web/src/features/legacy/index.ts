@@ -1,7 +1,0 @@
-export { MountsPage } from './Mounts'
-export { MountsNewPage } from './MountsNew'
-export { RemotesPage } from './Remotes'
-export { RemotesEditPage } from './RemotesEdit'
-export { RemotesNewPage } from './RemotesNew'
-export { ServesPage } from './Serves'
-export { ServesNewPage } from './ServesNew'

@@ -21,19 +21,13 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-    { key: 'nav.remotes', to: '/remotes', end: true, requiresCapability: 'supportsRemoteConfig' },
-    { key: 'nav.mounts', to: '/mounts', requiresCapability: 'supportsMounts' },
-    { key: 'nav.serves', to: '/serves', requiresCapability: 'supportsMounts' },
     { key: 'nav.transfers', to: '/transfers' },
     { key: 'nav.settings', to: '/settings' },
 ]
 
 const MESSAGES: readonly { path: string; key: TranslationKey }[] = [
     { path: '/', key: 'app.footerDashboard' },
-    { path: '/remotes', key: 'app.footerRemotes' },
-    { path: '/mounts', key: 'app.footerMounts' },
     { path: '/transfers', key: 'app.footerTransfers' },
-    { path: '/serves', key: 'app.footerServes' },
 ]
 
 interface AppShellProps {
@@ -77,10 +71,7 @@ export function AppShell({ transferTray }: AppShellProps) {
     )
 
     const isExploreActive =
-        location.pathname === '/local' ||
-        (location.pathname.startsWith('/remotes/') &&
-            !location.pathname.endsWith('/edit') &&
-            location.pathname !== '/remotes/new')
+        location.pathname === '/local' || location.pathname.startsWith('/remotes/')
 
     const footerMessageKey = useMemo(
         () => MESSAGES.find(({ path }) => location.pathname === path)?.key,
