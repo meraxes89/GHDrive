@@ -229,6 +229,10 @@ func (r *Renderer) Start() {
 
 		r.stopCh = make(chan struct{})
 		r.tickerDone = make(chan struct{})
+		// Render first frame immediately so startup never looks frozen for 500ms.
+		r.renderMu.Lock()
+		r.drawLocked(r.opts.Now())
+		r.renderMu.Unlock()
 		go r.ttyLoop()
 	})
 }
@@ -616,29 +620,43 @@ func (r *Renderer) buildLines(now time.Time, maxW, termRows int) []string {
 	lines := make([]string, 0, 10)
 	isCheckPhase := snap.Phase == "check" || snap.Phase == "scan" || snap.Phase == "sync"
 
-	// Line 1: Transferred (or phase badge) + bytes / total, pct%, rate, ETA
+	// Line 1: Transferred (or phase badge) + bytes/items / total, pct%, rate, ETA
 	label1 := "Transferred:"
 	if r.stopping {
 		label1 = "[stopping]"
 	} else if r.opts.Pause != nil && r.opts.Pause.IsPaused() {
 		label1 = "[paused]"
-	} else if isCheckPhase {
+	} else if snap.Phase == "sync" {
+		label1 = "[sync]"
+	} else if snap.Phase == "scan" {
+		label1 = "[scan]"
+	} else if snap.Phase == "check" {
 		label1 = "Checking:"
 	} else if snap.Phase == "done" {
 		label1 = "[done]"
 	}
 	labelCol := fmt.Sprintf("%-14s", label1)
 
+	countMode := r.tracker.CountMode()
+	ips := r.tracker.ItemsPerSec()
 	parts1 := make([]string, 0, 4)
-	if snap.BytesTotal > 0 {
+	if countMode {
+		parts1 = append(parts1, fmt.Sprintf("%d / %d", snap.FilesDone, snap.FilesTotal))
+	} else if snap.BytesTotal > 0 {
 		parts1 = append(parts1, fmt.Sprintf("%s / %s", FormatBytes(snap.BytesDone), FormatBytes(snap.BytesTotal)))
-	} else {
+	} else if snap.BytesDone > 0 {
 		parts1 = append(parts1, FormatBytes(snap.BytesDone))
+	} else if snap.FilesDone > 0 {
+		parts1 = append(parts1, fmt.Sprintf("%d items", snap.FilesDone))
+	} else {
+		parts1 = append(parts1, "0 B")
 	}
 	if pctKnown {
 		parts1 = append(parts1, fmt.Sprintf("%d%%", pct))
 	}
-	if rate > 0 {
+	if countMode && ips > 0 {
+		parts1 = append(parts1, fmt.Sprintf("%.0f/s", ips))
+	} else if rate > 0 {
 		parts1 = append(parts1, FormatBytes(int64(rate))+"/s")
 	}
 	if etaKnown {
@@ -705,6 +723,9 @@ func (r *Renderer) buildLines(now time.Time, maxW, termRows int) []string {
 	}
 	if snap.ErrorsCount > 0 {
 		meta = append(meta, fmt.Sprintf("errors %d", snap.ErrorsCount))
+	}
+	if snap.Message != "" {
+		meta = append(meta, snap.Message)
 	}
 	if len(meta) > 0 {
 		fLabel := "Files:"
@@ -791,15 +812,23 @@ func (r *Renderer) buildCompactLines(badgePlain, badgeColor string, snap Snapsho
 	elapsed := r.tracker.Elapsed(r.opts.Now())
 
 	parts := make([]string, 0, 4)
+	countMode := r.tracker.CountMode()
+	ips := r.tracker.ItemsPerSec()
 	if pctKnown {
 		parts = append(parts, fmt.Sprintf("%d%%", pct))
 	}
-	if snap.BytesTotal > 0 {
+	if countMode {
+		parts = append(parts, fmt.Sprintf("%d/%d", snap.FilesDone, snap.FilesTotal))
+	} else if snap.BytesTotal > 0 {
 		parts = append(parts, FormatBytesCompact(snap.BytesDone)+"/"+FormatBytesCompact(snap.BytesTotal))
-	} else {
+	} else if snap.BytesDone > 0 {
 		parts = append(parts, FormatBytesCompact(snap.BytesDone))
+	} else if snap.FilesDone > 0 {
+		parts = append(parts, fmt.Sprintf("%d", snap.FilesDone))
 	}
-	if rate > 0 {
+	if countMode && ips > 0 {
+		parts = append(parts, fmt.Sprintf("%.0f/s", ips))
+	} else if rate > 0 {
 		parts = append(parts, FormatBytesCompact(int64(rate))+"/s")
 	}
 	if etaKnown {

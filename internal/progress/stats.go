@@ -41,7 +41,9 @@ type itemTrack struct {
 	item            ActiveItem
 	lastSampleTime  time.Time
 	lastSampleBytes int64
+	lastSampleFiles int
 	ewmaBPS         float64
+	ewmaIPS         float64 // items/sec EWMA for count-based phases (sync, check --fast)
 }
 
 const (
@@ -57,7 +59,9 @@ type StatsTracker struct {
 
 	lastSampleTime  time.Time
 	lastSampleBytes int64
+	lastSampleFiles int
 	ewmaBPS         float64
+	ewmaIPS         float64 // items/sec EWMA for count-based phases (sync, check --fast)
 
 	active map[string]*itemTrack
 }
@@ -94,13 +98,14 @@ func (t *StatsTracker) Update(s Snapshot, now time.Time) {
 		s.UpdatedAt = now
 	}
 	if s.Phase != "" && s.Phase != t.snap.Phase {
-		// Reset EWMA sliding window & transfer-lane baselines when transitioning from
-		// fast pre-transfer phases (sync/scan/check) into network transfer phases
-		// so local HDD check counts/speeds never poison push/pull progress or ETA.
-		if isPreTransferPhase(t.snap.Phase) && isTransferPhase(s.Phase) {
+		// Reset EWMA sliding windows & baselines across major phase transitions
+		// (sync -> scan -> check -> transfer) so prior phase rates never poison ETA.
+		if isPreTransferPhase(t.snap.Phase) && (isTransferPhase(s.Phase) || isPreTransferPhase(s.Phase)) {
 			t.lastSampleTime = time.Time{}
 			t.lastSampleBytes = 0
+			t.lastSampleFiles = 0
 			t.ewmaBPS = 0
+			t.ewmaIPS = 0
 			t.snap.BytesDone = 0
 			t.snap.BytesTotal = 0
 			t.snap.FilesDone = 0
@@ -151,25 +156,37 @@ func (t *StatsTracker) Update(s Snapshot, now time.Time) {
 	if t.lastSampleTime.IsZero() {
 		t.lastSampleTime = now
 		t.lastSampleBytes = t.snap.BytesDone
+		t.lastSampleFiles = t.snap.FilesDone
 		return
 	}
 	dt := now.Sub(t.lastSampleTime)
 	if dt < ewmaMinSample {
 		return
 	}
+	alpha := 1.0 - math.Exp(-math.Ln2*dt.Seconds()/ewmaHalfLife.Seconds())
 	dBytes := t.snap.BytesDone - t.lastSampleBytes
 	if dBytes < 0 {
 		dBytes = 0
 	}
-	inst := float64(dBytes) / dt.Seconds()
-	alpha := 1.0 - math.Exp(-math.Ln2*dt.Seconds()/ewmaHalfLife.Seconds())
+	instBPS := float64(dBytes) / dt.Seconds()
 	if t.ewmaBPS <= 0 {
-		t.ewmaBPS = inst
+		t.ewmaBPS = instBPS
 	} else {
-		t.ewmaBPS = alpha*inst + (1.0-alpha)*t.ewmaBPS
+		t.ewmaBPS = alpha*instBPS + (1.0-alpha)*t.ewmaBPS
+	}
+	dFiles := t.snap.FilesDone - t.lastSampleFiles
+	if dFiles < 0 {
+		dFiles = 0
+	}
+	instIPS := float64(dFiles) / dt.Seconds()
+	if t.ewmaIPS <= 0 {
+		t.ewmaIPS = instIPS
+	} else {
+		t.ewmaIPS = alpha*instIPS + (1.0-alpha)*t.ewmaIPS
 	}
 	t.lastSampleTime = now
 	t.lastSampleBytes = t.snap.BytesDone
+	t.lastSampleFiles = t.snap.FilesDone
 }
 
 // SetItem upserts an active transfer item, preserving its original StartedAt
@@ -275,12 +292,29 @@ func (t *StatsTracker) SpeedBPS() float64 {
 	return 0
 }
 
+// CountMode returns true when progress is driven by item counts rather than byte totals
+// (e.g. sync volume scans/event replay, check --fast / --size-only).
+func (t *StatsTracker) CountMode() bool {
+	return t.snap.BytesTotal <= 0 && t.snap.FilesTotal > 0
+}
+
+// ItemsPerSec returns the EWMA items/sec rate for count-based phases.
+func (t *StatsTracker) ItemsPerSec() float64 {
+	if t.ewmaIPS > 0 {
+		return t.ewmaIPS
+	}
+	return 0
+}
+
 // Fraction returns a precise completion ratio in [0.0, 1.0] for sub-character bars.
 func (t *StatsTracker) Fraction() (frac float64, known bool) {
-	if t.snap.BytesTotal <= 0 {
+	if t.snap.BytesTotal > 0 {
+		frac = float64(t.snap.BytesDone) / float64(t.snap.BytesTotal)
+	} else if t.snap.FilesTotal > 0 {
+		frac = float64(t.snap.FilesDone) / float64(t.snap.FilesTotal)
+	} else {
 		return 0, false
 	}
-	frac = float64(t.snap.BytesDone) / float64(t.snap.BytesTotal)
 	if frac < 0 {
 		frac = 0
 	}
@@ -296,10 +330,16 @@ func (t *StatsTracker) Fraction() (frac float64, known bool) {
 // Percent returns an integer percentage in [0, 100].
 // While Phase != "done", percentage is clamped to at most 99% to avoid the "100% freeze" illusion.
 func (t *StatsTracker) Percent() (pct int, known bool) {
-	if t.snap.BytesTotal <= 0 {
+	var ratio float64
+	var done, total int64
+	if t.snap.BytesTotal > 0 {
+		done, total = t.snap.BytesDone, t.snap.BytesTotal
+	} else if t.snap.FilesTotal > 0 {
+		done, total = int64(t.snap.FilesDone), int64(t.snap.FilesTotal)
+	} else {
 		return 0, false
 	}
-	ratio := float64(t.snap.BytesDone) / float64(t.snap.BytesTotal)
+	ratio = float64(done) / float64(total)
 	if ratio < 0 {
 		ratio = 0
 	}
@@ -308,7 +348,7 @@ func (t *StatsTracker) Percent() (pct int, known bool) {
 	}
 	pct = int(ratio * 100.0)
 	if t.snap.Phase == "done" {
-		if t.snap.BytesDone >= t.snap.BytesTotal {
+		if done >= total {
 			return 100, true
 		}
 		return pct, true
@@ -321,14 +361,25 @@ func (t *StatsTracker) Percent() (pct int, known bool) {
 
 // ETA returns an overflow-safe estimated remaining duration.
 func (t *StatsTracker) ETA() (time.Duration, bool) {
-	if t.snap.BytesTotal <= 0 || t.snap.BytesDone >= t.snap.BytesTotal {
+	var remaining, rate float64
+	if t.snap.BytesTotal > 0 {
+		if t.snap.BytesDone >= t.snap.BytesTotal {
+			return 0, false
+		}
+		remaining = float64(t.snap.BytesTotal - t.snap.BytesDone)
+		rate = t.SpeedBPS()
+	} else if t.snap.FilesTotal > 0 {
+		if t.snap.FilesDone >= t.snap.FilesTotal {
+			return 0, false
+		}
+		remaining = float64(t.snap.FilesTotal - t.snap.FilesDone)
+		rate = t.ItemsPerSec()
+	} else {
 		return 0, false
 	}
-	rate := t.SpeedBPS()
 	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
 		return 0, false
 	}
-	remaining := float64(t.snap.BytesTotal - t.snap.BytesDone)
 	secs := remaining / rate
 	if math.IsNaN(secs) || math.IsInf(secs, 0) || secs <= 0 {
 		return 0, false
