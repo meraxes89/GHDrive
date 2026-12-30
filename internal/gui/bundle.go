@@ -67,14 +67,24 @@ func OpenBundleFS(overridePath string) (iofs.FS, func() error, error) {
 }
 
 // mobileResponsiveCSS patches upstream rclone-web v1.2.3 desktop-first layout
-// on narrow portrait phones (<= 768px) without modifying dist.zip.
+// on narrow portrait phones (<= 768px) and touch devices without modifying dist.zip.
 const mobileResponsiveCSS = `<style id="ghdrive-mobile-fix">
+@media (hover: none), (max-width: 768px) {
+  table td .opacity-0 {
+    opacity: 1 !important;
+  }
+  table td:last-child button {
+    min-width: 28px;
+    min-height: 28px;
+  }
+}
 @media (max-width: 768px) {
   nav, header { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   table { display: block; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; white-space: nowrap; }
-  table thead, table tbody { display: table; width: max-content; min-width: 640px; }
-  table th, table td { min-width: 88px; }
-  table th:first-child, table td:first-child { min-width: 240px; max-width: 360px; white-space: normal; word-break: break-word; }
+  table thead, table tbody { display: table; width: max-content; min-width: 560px; }
+  table th, table td { min-width: 80px; }
+  table th:first-child, table td:first-child { min-width: 180px; max-width: 260px; white-space: normal; word-break: break-word; }
+  table th:last-child, table td:last-child { min-width: 120px; }
 }
 </style>`
 
