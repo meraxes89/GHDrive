@@ -1,5 +1,5 @@
-import { SendIcon, TrashIcon, XIcon } from 'lucide-react'
 import { Button } from '@shared/ui/button'
+import { SendIcon, TrashIcon, XIcon } from 'lucide-react'
 
 interface BatchActionBarProps {
     selectedCount: number
@@ -29,9 +29,7 @@ export function BatchActionBar({
             aria-label="Batch actions"
             className="fixed right-0 bottom-0 left-0 z-30 flex items-center justify-between gap-3 border-t bg-background/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:right-auto md:bottom-5 md:left-1/2 md:w-auto md:-translate-x-1/2 md:border md:px-5 md:py-2.5 md:pb-2.5 md:shadow-lg"
         >
-            <span className="text-sm font-medium tabular-nums">
-                {selectedCount} selected
-            </span>
+            <span className="text-sm font-medium tabular-nums">{selectedCount} selected</span>
             <div className="flex items-center gap-2">
                 {readWrite && (
                     <>
@@ -45,7 +43,12 @@ export function BatchActionBar({
                         </Button>
                     </>
                 )}
-                <Button size="icon-sm" variant="ghost" aria-label="Clear selection" onClick={onClear}>
+                <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Clear selection"
+                    onClick={onClear}
+                >
                     <XIcon className="size-4" />
                 </Button>
             </div>

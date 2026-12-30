@@ -1,9 +1,9 @@
-import { useCallback, useSyncExternalStore } from 'react'
 import en from '@shared/languages/en.json'
 import es from '@shared/languages/es.json'
 import fr from '@shared/languages/fr.json'
 import ja from '@shared/languages/ja.json'
 import zh from '@shared/languages/zh.json'
+import { useCallback, useSyncExternalStore } from 'react'
 
 export const LANGUAGES = [
     { code: 'fr', label: 'French', emoji: '\u{1F1EB}\u{1F1F7}' },

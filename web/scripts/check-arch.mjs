@@ -66,9 +66,7 @@ function collectFiles(dir) {
 }
 
 function stripComments(source) {
-    return source
-        .replace(/\/\*[\s\S]*?\*\//g, '')
-        .replace(/(^|[^:])\/\/.*$/gm, '$1')
+    return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
 }
 
 function extractImports(source) {
@@ -79,8 +77,7 @@ function extractImports(source) {
         /import\(\s*['"]([^'"]+)['"]\s*\)/g,
     ]
     for (const re of patterns) {
-        let match
-        while ((match = re.exec(cleaned)) !== null) {
+        for (const match of cleaned.matchAll(re)) {
             if (match.length === 3) {
                 specs.push({ spec: match[2], typeOnly: Boolean(match[1]) })
             } else {
@@ -137,7 +134,8 @@ for (const file of files) {
     const fromRel = toPosix(path.relative(srcDir, file))
     const from = classify(fromRel)
     const source = fs.readFileSync(file, 'utf8')
-    const loc = source.length === 0 ? 0 : source.split(/\r?\n/).length - (source.endsWith('\n') ? 1 : 0)
+    const loc =
+        source.length === 0 ? 0 : source.split(/\r?\n/).length - (source.endsWith('\n') ? 1 : 0)
     if (from.layer !== 'shared' && from.layer !== 'other') {
         const limit = MAX_LOC_ALLOWLIST[fromRel] ?? MAX_FILE_LOC
         if (loc > limit) {
@@ -150,7 +148,11 @@ for (const file of files) {
     for (const { spec, typeOnly } of specs) {
         if (from.layer === 'api') {
             for (const pkg of FORBIDDEN_API_PACKAGES) {
-                if (spec === pkg || spec.startsWith(`${pkg}/`) || (pkg.endsWith('/') && spec.startsWith(pkg))) {
+                if (
+                    spec === pkg ||
+                    spec.startsWith(`${pkg}/`) ||
+                    (pkg.endsWith('/') && spec.startsWith(pkg))
+                ) {
                     violations.push(`[api-no-ui] ${fromRel} imports UI package "${spec}"`)
                 }
             }
@@ -164,7 +166,10 @@ for (const file of files) {
 
         const to = classify(toRel)
 
-        if (from.layer === 'shared' && (to.layer === 'api' || to.layer === 'features' || to.layer === 'app')) {
+        if (
+            from.layer === 'shared' &&
+            (to.layer === 'api' || to.layer === 'features' || to.layer === 'app')
+        ) {
             violations.push(`[shared-leaf] ${fromRel} imports ${toRel} (${to.layer})`)
         }
         if (from.layer === 'api' && (to.layer === 'features' || to.layer === 'app')) {
@@ -173,8 +178,15 @@ for (const file of files) {
         if (from.layer === 'features') {
             if (to.layer === 'app') {
                 violations.push(`[feature-no-app] ${fromRel} imports ${toRel}`)
-            } else if (to.layer === 'features' && to.feature && from.feature && to.feature !== from.feature) {
-                violations.push(`[no-cross-feature] ${fromRel} (${from.feature}) imports ${toRel} (${to.feature})`)
+            } else if (
+                to.layer === 'features' &&
+                to.feature &&
+                from.feature &&
+                to.feature !== from.feature
+            ) {
+                violations.push(
+                    `[no-cross-feature] ${fromRel} (${from.feature}) imports ${toRel} (${to.feature})`
+                )
             }
         }
     }

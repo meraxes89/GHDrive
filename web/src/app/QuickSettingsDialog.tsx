@@ -1,12 +1,12 @@
-import { useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, GaugeIcon, MoonIcon, SunIcon } from 'lucide-react'
-import { useCallback, useState } from 'react'
 import { useStore } from '@app/session'
 import { LANGUAGES, type Language, useT } from '@shared/lib/i18n'
 import { cn } from '@shared/lib/ui'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@shared/ui/dialog'
 import { Separator } from '@shared/ui/separator'
 import { Switch } from '@shared/ui/switch'
+import { useQueryClient } from '@tanstack/react-query'
+import { CheckIcon, GaugeIcon, MoonIcon, SunIcon } from 'lucide-react'
+import { useCallback, useState } from 'react'
 
 interface QuickSettingsDialogProps {
     open: boolean

@@ -1,11 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
-import type { Dispatch, SetStateAction } from 'react'
-import {
-    normalizeBoolean,
-    normalizeText,
-    OptionField,
-    type OptionFieldOption,
-} from './OptionField'
+import { useT } from '@shared/lib/i18n'
 import { Button } from '@shared/ui/button'
 import {
     Card,
@@ -16,7 +9,9 @@ import {
     CardTitle,
 } from '@shared/ui/card'
 import { FieldGroup } from '@shared/ui/field'
-import { useT } from '@shared/lib/i18n'
+import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
+import type { Dispatch, SetStateAction } from 'react'
+import { normalizeBoolean, normalizeText, OptionField, type OptionFieldOption } from './OptionField'
 
 function upsertEditedValue(
     previous: Record<string, unknown>,

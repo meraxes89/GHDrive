@@ -1,5 +1,5 @@
-import type * as React from 'react'
 import { cn } from '@shared/lib/ui'
+import type * as React from 'react'
 
 function Table({ className, ...props }: React.ComponentProps<'table'>) {
     return (

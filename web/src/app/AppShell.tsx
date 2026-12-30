@@ -1,8 +1,3 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { LogOutIcon, ScreenShareIcon } from 'lucide-react'
-import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { toast } from 'sonner'
 import rclone from '@api/adapters/rc/client'
 import { checkForUpdate } from '@api/adapters/rc/update'
 import { DEFAULT_CAPABILITIES, probeCapabilities } from '@api/capabilities'
@@ -12,6 +7,11 @@ import { RouteErrorBoundary } from '@app/RouteErrorBoundary'
 import { clearAuthSession, useStore } from '@app/session'
 import { type TranslationKey, useT } from '@shared/lib/i18n'
 import { Spinner } from '@shared/ui/spinner'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { LogOutIcon, ScreenShareIcon } from 'lucide-react'
+import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
 
 interface NavItem {
     key: TranslationKey

@@ -1,11 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
 import { DEFAULT_CAPABILITIES, probeCapabilities } from '@api/capabilities'
 import { queryKeys } from '@api/queryKeys'
+import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import { sortFileItems } from '../utils'
 import { useDirectoryListing } from './useDirectoryListing'
 import { useExplorerRoute } from './useExplorerRoute'
 import { useSelection } from './useSelection'
-import { sortFileItems } from '../utils'
 
 export function useExplorerModel() {
     const route = useExplorerRoute()
@@ -42,7 +42,9 @@ export function useExplorerModel() {
 
     const previewItem = useMemo(() => {
         if (!route.previewTarget) return null
-        return listing.items.find((item) => !item.IsDir && item.Name === route.previewTarget) ?? null
+        return (
+            listing.items.find((item) => !item.IsDir && item.Name === route.previewTarget) ?? null
+        )
     }, [listing.items, route.previewTarget])
 
     const rootLabel = route.isLocalMode ? route.diskPath || 'Local' : route.remoteName || 'Remote'

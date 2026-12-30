@@ -1,13 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
-import type { components } from 'rclone-openapi'
-import { useCallback, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { toast } from 'sonner'
-import { OptionField } from './OptionField'
+import rclone from '@api/adapters/rc/client'
 import { PageContent } from '@shared/layout/PageContent'
 import { PageHeader } from '@shared/layout/PageHeader'
 import { PageWrapper } from '@shared/layout/PageWrapper'
+import { useT } from '@shared/lib/i18n'
 import { Alert, AlertDescription, AlertTitle } from '@shared/ui/alert'
 import { Button } from '@shared/ui/button'
 import {
@@ -21,8 +16,13 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@shared/ui/field'
 import { Input } from '@shared/ui/input'
 import { Spinner } from '@shared/ui/spinner'
-import { useT } from '@shared/lib/i18n'
-import rclone from '@api/adapters/rc/client'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
+import type { components } from 'rclone-openapi'
+import { useCallback, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
+import { OptionField } from './OptionField'
 
 export function RemotesNewPage() {
     const t = useT()

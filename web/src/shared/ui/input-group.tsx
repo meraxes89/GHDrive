@@ -1,9 +1,9 @@
-import { cva, type VariantProps } from 'class-variance-authority'
-import type * as React from 'react'
+import { cn } from '@shared/lib/ui'
 import { Button } from '@shared/ui/button'
 import { Input } from '@shared/ui/input'
 import { Textarea } from '@shared/ui/textarea'
-import { cn } from '@shared/lib/ui'
+import { cva, type VariantProps } from 'class-variance-authority'
+import type * as React from 'react'
 
 function InputGroup({ className, ...props }: React.ComponentProps<'div'>) {
     return (

@@ -1,9 +1,9 @@
-import { CheckCircle2Icon, XCircleIcon, XIcon } from 'lucide-react'
-import { useSyncExternalStore } from 'react'
 import { uploadQueue } from '@api/uploadQueue'
 import { formatBytes } from '@shared/lib/format'
 import { Button } from '@shared/ui/button'
 import { Progress } from '@shared/ui/progress'
+import { CheckCircle2Icon, XCircleIcon, XIcon } from 'lucide-react'
+import { useSyncExternalStore } from 'react'
 
 /**
  * Global upload progress tray mounted by AppShell (zero feature-to-feature imports).
@@ -79,7 +79,9 @@ export function TransferTray() {
                                     </p>
                                 </>
                             ) : task.status === 'error' && task.error ? (
-                                <p className="truncate text-[11px] text-destructive">{task.error}</p>
+                                <p className="truncate text-[11px] text-destructive">
+                                    {task.error}
+                                </p>
                             ) : null}
                         </li>
                     )

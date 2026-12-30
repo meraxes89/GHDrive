@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import { useMediaQuery } from '@shared/hooks/useMediaQuery'
 import { cn } from '@shared/lib/ui'
 import {
@@ -8,6 +7,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@shared/ui/dialog'
+import type { ReactNode } from 'react'
 
 interface ResponsiveSheetProps {
     open: boolean

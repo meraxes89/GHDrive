@@ -1,5 +1,5 @@
-import type { RCDData } from 'rclone-sdk'
 import { formatBytes, formatDuration } from '@shared/lib/format'
+import type { RCDData } from 'rclone-sdk'
 
 export type JobStatus = RCDData<'/job/status'>
 export type JobGroupStats = RCDData<'/core/stats'>

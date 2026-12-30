@@ -1,6 +1,3 @@
-import { CloudIcon, SearchIcon, XIcon } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { NavLink } from 'react-router-dom'
 import type { RemoteUsage } from '@api/adapters/rc/usage'
 import { useT } from '@shared/lib/i18n'
 import { cn } from '@shared/lib/ui'
@@ -11,9 +8,12 @@ import {
     InputGroupInput,
 } from '@shared/ui/input-group'
 import { Progress } from '@shared/ui/progress'
-import { TransferCard } from './TransferCard'
+import { CloudIcon, SearchIcon, XIcon } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { NavLink } from 'react-router-dom'
 import type { TransferMode, TransferSource } from '../types'
 import { buildLocalPathHref, buildRemotePathHref, getDiskIcon, getDiskLabel } from '../utils'
+import { TransferCard } from './TransferCard'
 
 interface ExplorerSidebarProps {
     disks: string[]

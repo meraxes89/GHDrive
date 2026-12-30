@@ -1,5 +1,5 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { Button } from '@shared/ui/button'
+import { Component, type ErrorInfo, type ReactNode } from 'react'
 
 interface State {
     hasError: boolean
@@ -58,7 +58,9 @@ export class RouteErrorBoundary extends Component<{ children: ReactNode }, State
         return (
             <div className="flex min-h-[60dvh] flex-col items-center justify-center gap-4 px-6 text-center">
                 <h2 className="text-lg font-semibold">
-                    {this.state.isChunkError ? 'App updated — reload required' : 'Something went wrong'}
+                    {this.state.isChunkError
+                        ? 'App updated — reload required'
+                        : 'Something went wrong'}
                 </h2>
                 <p className="max-w-md text-sm text-muted-foreground">
                     {this.state.isChunkError

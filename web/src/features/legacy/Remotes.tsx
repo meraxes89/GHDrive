@@ -1,19 +1,16 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import rclone from '@api/adapters/rc/client'
 import {
-    AlertTriangleIcon,
-    GaugeIcon,
-    HardDriveIcon,
-    PencilIcon,
-    PlusIcon,
-    Trash2Icon,
-} from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { toast } from 'sonner'
+    fetchRemotesList,
+    fetchRemoteUsage,
+    supportsAbout,
+    type UsageStatus,
+} from '@api/adapters/rc/usage'
 import { PageContent } from '@shared/layout/PageContent'
 import { PageHeader } from '@shared/layout/PageHeader'
 import { PageWrapper } from '@shared/layout/PageWrapper'
 import { RefreshButton } from '@shared/layout/RefreshButton'
+import { useT } from '@shared/lib/i18n'
+import { cn } from '@shared/lib/ui'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@shared/ui/alert'
 import { Button } from '@shared/ui/button'
 import {
@@ -26,19 +23,20 @@ import {
 } from '@shared/ui/empty'
 import { Input } from '@shared/ui/input'
 import { Spinner } from '@shared/ui/spinner'
-import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@shared/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
-import { useT } from '@shared/lib/i18n'
-import { cn } from '@shared/lib/ui'
-import rclone from '@api/adapters/rc/client'
-import { fetchRemotesList, fetchRemoteUsage, supportsAbout, type UsageStatus } from '@api/adapters/rc/usage'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+    AlertTriangleIcon,
+    GaugeIcon,
+    HardDriveIcon,
+    PencilIcon,
+    PlusIcon,
+    Trash2Icon,
+} from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
 
 export function RemotesPage({ checkRemoteUsage = true }: { checkRemoteUsage?: boolean }) {
     const t = useT()

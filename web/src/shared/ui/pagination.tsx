@@ -1,7 +1,7 @@
+import { cn } from '@shared/lib/ui'
+import { Button } from '@shared/ui/button'
 import { ChevronLeftIcon, ChevronRightIcon, MoreHorizontalIcon } from 'lucide-react'
 import type * as React from 'react'
-import { Button } from '@shared/ui/button'
-import { cn } from '@shared/lib/ui'
 
 function Pagination({ className, ...props }: React.ComponentProps<'nav'>) {
     return (

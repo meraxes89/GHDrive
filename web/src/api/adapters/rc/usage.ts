@@ -1,5 +1,5 @@
-import { formatBytes } from '@shared/lib/format'
 import rclone from '@api/adapters/rc/client'
+import { formatBytes } from '@shared/lib/format'
 
 export type RemoteUsage = {
     used: number

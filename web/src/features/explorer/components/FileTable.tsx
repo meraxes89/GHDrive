@@ -1,3 +1,8 @@
+import { formatBytes } from '@shared/lib/format'
+import { cn } from '@shared/lib/ui'
+import { Button } from '@shared/ui/button'
+import { Checkbox } from '@shared/ui/checkbox'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared/ui/table'
 import {
     ArrowDownIcon,
     ArrowUpDownIcon,
@@ -8,18 +13,6 @@ import {
     SendIcon,
     TrashIcon,
 } from 'lucide-react'
-import { formatBytes } from '@shared/lib/format'
-import { cn } from '@shared/lib/ui'
-import { Button } from '@shared/ui/button'
-import { Checkbox } from '@shared/ui/checkbox'
-import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@shared/ui/table'
 import type { FileItem, SortField, SortSpec } from '../types'
 import { formatModTime, getFileTypeIcon } from '../utils'
 
@@ -54,11 +47,7 @@ function SortableHead({
     className?: string
 }) {
     const isActive = sort.field === field
-    const SortIcon = !isActive
-        ? ArrowUpDownIcon
-        : sort.dir === 'asc'
-          ? ArrowUpIcon
-          : ArrowDownIcon
+    const SortIcon = !isActive ? ArrowUpDownIcon : sort.dir === 'asc' ? ArrowUpIcon : ArrowDownIcon
     return (
         <TableHead
             className={className}

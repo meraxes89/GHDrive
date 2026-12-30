@@ -24,7 +24,8 @@ export function ExplorerPage() {
     })
 
     return (
-        <div
+        <section
+            aria-label="File explorer"
             className="flex min-h-0 flex-1 flex-col lg:flex-row"
             onDragOver={(e) => {
                 if (!capabilities.readWrite || !listing.canBrowse) return
@@ -39,7 +40,11 @@ export function ExplorerPage() {
                 if (!capabilities.readWrite || !listing.canBrowse) return
                 e.preventDefault()
                 actions.setIsDragging(false)
-                actions.enqueueUploads(route.currentFs, route.currentPath, Array.from(e.dataTransfer.files))
+                actions.enqueueUploads(
+                    route.currentFs,
+                    route.currentPath,
+                    Array.from(e.dataTransfer.files)
+                )
             }}
         >
             <ExplorerSidebar
@@ -78,7 +83,11 @@ export function ExplorerPage() {
                 <div className="flex-1 overflow-y-auto">
                     {!listing.canBrowse ? (
                         <ExplorerEmptyState
-                            title={listing.remoteNotFound ? 'Remote not found' : 'Select a storage location'}
+                            title={
+                                listing.remoteNotFound
+                                    ? 'Remote not found'
+                                    : 'Select a storage location'
+                            }
                             description="Choose a remote or local folder from the sidebar to start browsing."
                         />
                     ) : listing.listQuery.isLoading ? (
@@ -99,7 +108,11 @@ export function ExplorerPage() {
                     ) : filteredItems.length === 0 ? (
                         <ExplorerEmptyState
                             title={route.searchQuery ? 'No matching files' : 'This folder is empty'}
-                            description={route.searchQuery ? 'Try clearing or changing your filter.' : undefined}
+                            description={
+                                route.searchQuery
+                                    ? 'Try clearing or changing your filter.'
+                                    : undefined
+                            }
                         />
                     ) : (
                         <>
@@ -116,7 +129,9 @@ export function ExplorerPage() {
                                 onOpen={actions.handleOpen}
                                 onDownload={actions.handleDownload}
                                 onRename={(item) => actions.setModal({ type: 'rename', item })}
-                                onDelete={(item) => actions.setModal({ type: 'delete', items: [item] })}
+                                onDelete={(item) =>
+                                    actions.setModal({ type: 'delete', items: [item] })
+                                }
                                 onStageTransfer={(item) => actions.handleStageTransfer([item])}
                             />
                             <FileCardList
@@ -128,7 +143,9 @@ export function ExplorerPage() {
                                 onOpen={actions.handleOpen}
                                 onDownload={actions.handleDownload}
                                 onRename={(item) => actions.setModal({ type: 'rename', item })}
-                                onDelete={(item) => actions.setModal({ type: 'delete', items: [item] })}
+                                onDelete={(item) =>
+                                    actions.setModal({ type: 'delete', items: [item] })
+                                }
                                 onStageTransfer={(item) => actions.handleStageTransfer([item])}
                             />
                         </>
@@ -140,7 +157,9 @@ export function ExplorerPage() {
                 selectedCount={selection.selectedCount}
                 readWrite={capabilities.readWrite}
                 onStageTransfer={() => actions.handleStageTransfer(selection.selectedItems)}
-                onDelete={() => actions.setModal({ type: 'delete', items: selection.selectedItems })}
+                onDelete={() =>
+                    actions.setModal({ type: 'delete', items: selection.selectedItems })
+                }
                 onClear={selection.clear}
             />
 
@@ -160,6 +179,6 @@ export function ExplorerPage() {
             />
 
             <DropZoneOverlay visible={actions.isDragging} />
-        </div>
+        </section>
     )
 }

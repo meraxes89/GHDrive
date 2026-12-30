@@ -1,11 +1,11 @@
-import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
 import { configureApiClient } from '@api/client'
 import { rcUploadTransport } from '@api/explorer'
 import { queryKeys } from '@api/queryKeys'
 import { uploadQueue } from '@api/uploadQueue'
 import queryClient, { clearPersistedQueryCache } from '@app/query'
 import { type Language, setActiveLanguage } from '@shared/lib/i18n'
+import { create } from 'zustand'
+import { createJSONStorage, persist } from 'zustand/middleware'
 
 type Store = {
     url: string

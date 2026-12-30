@@ -1,8 +1,8 @@
+import { transferStaging } from '@api/transferStaging'
+import { useT } from '@shared/lib/i18n'
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { transferStaging } from '@api/transferStaging'
-import { useT } from '@shared/lib/i18n'
 import type { ExplorerCommandContext } from '../commands'
 import type { ExplorerModal, FileItem, TransferMode, TransferSource } from '../types'
 import { getFolderHref } from '../utils'
@@ -127,7 +127,15 @@ export function useExplorerActions({
                 }
             )
         },
-        [staging.sources, actions.transferMutation, route.currentFs, route.currentPath, navigate, listing.listQuery, t]
+        [
+            staging.sources,
+            actions.transferMutation,
+            route.currentFs,
+            route.currentPath,
+            navigate,
+            listing.listQuery,
+            t,
+        ]
     )
 
     const handleCreateFolder = useCallback(

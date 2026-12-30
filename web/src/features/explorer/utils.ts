@@ -1,3 +1,4 @@
+import { getFileCategory, getFileExtension } from '@shared/lib/fileTypes'
 import {
     ArchiveIcon,
     DownloadIcon,
@@ -13,7 +14,6 @@ import {
     UsbIcon,
     VideoIcon,
 } from 'lucide-react'
-import { getFileCategory, getFileExtension } from '@shared/lib/fileTypes'
 import type { FileItem, SortSpec, TransferSource } from './types'
 
 export function normalizePath(pathParam: string | null | undefined): string {

@@ -1,5 +1,3 @@
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useMemo } from 'react'
 import rclone from '@api/adapters/rc/client'
 import { fetchJobsSnapshot } from '@api/adapters/rc/jobs'
 import {
@@ -12,6 +10,8 @@ import { getRemoteName, getServeAuthLabel } from '@api/adapters/rc/utils'
 import { DEFAULT_CAPABILITIES, probeCapabilities } from '@api/capabilities'
 import { queryKeys } from '@api/queryKeys'
 import { toRecord } from '@shared/lib/record'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useMemo } from 'react'
 import {
     getJobAttention,
     getJobLocationLabel,

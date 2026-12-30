@@ -84,10 +84,7 @@ export function getFileCategory(name: string): FileCategory {
     return 'other'
 }
 
-export function classifyFile(
-    name: string,
-    mimeType?: string
-): { kind: PreviewKind; ext: string } {
+export function classifyFile(name: string, mimeType?: string): { kind: PreviewKind; ext: string } {
     const ext = getFileExtension(name)
     const mime = (mimeType ?? '').split(';')[0].trim().toLowerCase()
 

@@ -1,11 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { HardDriveIcon, PlusIcon } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
-import { toast } from 'sonner'
+import rclone from '@api/adapters/rc/client'
+import { getRemoteName } from '@api/adapters/rc/utils'
 import { PageContent } from '@shared/layout/PageContent'
 import { PageHeader } from '@shared/layout/PageHeader'
 import { PageWrapper } from '@shared/layout/PageWrapper'
 import { RefreshButton } from '@shared/layout/RefreshButton'
+import { formatTime } from '@shared/lib/format'
+import { useT } from '@shared/lib/i18n'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@shared/ui/alert'
 import { Button } from '@shared/ui/button'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@shared/ui/card'
@@ -18,10 +18,10 @@ import {
     EmptyTitle,
 } from '@shared/ui/empty'
 import { Spinner } from '@shared/ui/spinner'
-import { formatTime } from '@shared/lib/format'
-import { useT } from '@shared/lib/i18n'
-import rclone from '@api/adapters/rc/client'
-import { getRemoteName } from '@api/adapters/rc/utils'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { HardDriveIcon, PlusIcon } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
 
 function formatUptime(value: string) {
     const mountedOn = new Date(value)

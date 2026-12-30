@@ -1,15 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createTransferStagingStore } from '../src/api/transferStaging.ts'
-import { explorerCommands, getEnabledExplorerCommands } from '../src/features/explorer/commands.ts'
-import {
-    getJobAttention,
-    getJobLocationLabel,
-    getRemoteAttention,
-    getRemoteErrors,
-    getServeAttention,
-    jobMatchesLastError,
-} from '../src/features/dashboard/utils/attention.ts'
 import {
     buildPathLabel,
     extractJobEntries,
@@ -19,6 +9,16 @@ import {
     getTimestamp,
     sortJobRows,
 } from '../src/api/adapters/rc/jobsNormalize.ts'
+import { createTransferStagingStore } from '../src/api/transferStaging.ts'
+import {
+    getJobAttention,
+    getJobLocationLabel,
+    getRemoteAttention,
+    getRemoteErrors,
+    getServeAttention,
+    jobMatchesLastError,
+} from '../src/features/dashboard/utils/attention.ts'
+import { explorerCommands, getEnabledExplorerCommands } from '../src/features/explorer/commands.ts'
 
 test('transferStaging getSnapshot is referentially stable between mutations', () => {
     const store = createTransferStagingStore()
@@ -48,8 +48,22 @@ test('transferStaging getSnapshot is referentially stable between mutations', ()
 })
 
 test('explorerCommands enforces readOnly and multi-select truthfully', () => {
-    const file = { Path: 'a.txt', Name: 'a.txt', Size: 10, ModTime: '', IsDir: false, rowKey: 'a.txt' }
-    const file2 = { Path: 'b.txt', Name: 'b.txt', Size: 20, ModTime: '', IsDir: false, rowKey: 'b.txt' }
+    const file = {
+        Path: 'a.txt',
+        Name: 'a.txt',
+        Size: 10,
+        ModTime: '',
+        IsDir: false,
+        rowKey: 'a.txt',
+    }
+    const file2 = {
+        Path: 'b.txt',
+        Name: 'b.txt',
+        Size: 20,
+        ModTime: '',
+        IsDir: false,
+        rowKey: 'b.txt',
+    }
     const noop = () => {}
 
     const readOnlyIds = getEnabledExplorerCommands({

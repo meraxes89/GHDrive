@@ -1,8 +1,8 @@
-import { DownloadIcon } from 'lucide-react'
 import { ResponsiveSheet } from '@shared/layout/ResponsiveSheet'
 import { classifyFile } from '@shared/lib/fileTypes'
 import { formatBytes } from '@shared/lib/format'
 import { Button } from '@shared/ui/button'
+import { DownloadIcon } from 'lucide-react'
 import type { FileItem } from '../types'
 import { formatModTime } from '../utils'
 

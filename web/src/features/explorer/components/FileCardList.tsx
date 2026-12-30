@@ -1,8 +1,8 @@
-import { DownloadIcon, FolderIcon, PencilIcon, SendIcon, TrashIcon } from 'lucide-react'
 import { formatBytes } from '@shared/lib/format'
 import { cn } from '@shared/lib/ui'
 import { Button } from '@shared/ui/button'
 import { Checkbox } from '@shared/ui/checkbox'
+import { DownloadIcon, FolderIcon, PencilIcon, SendIcon, TrashIcon } from 'lucide-react'
 import type { FileItem } from '../types'
 import { formatModTime, getFileTypeIcon } from '../utils'
 

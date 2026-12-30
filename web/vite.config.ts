@@ -106,9 +106,7 @@ export default defineConfig({
                         if (normalized.includes('/node_modules/@tanstack/')) {
                             return 'vendor-query'
                         }
-                        if (
-                            /\/node_modules\/(@base-ui|lucide-react|sonner)\//.test(normalized)
-                        ) {
+                        if (/\/node_modules\/(@base-ui|lucide-react|sonner)\//.test(normalized)) {
                             return 'vendor-ui'
                         }
                     }

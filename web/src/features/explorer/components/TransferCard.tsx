@@ -1,8 +1,8 @@
-import { FileIcon, FolderIcon, XIcon } from 'lucide-react'
-import { useMemo } from 'react'
 import { useT } from '@shared/lib/i18n'
 import { Button } from '@shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@shared/ui/card'
+import { FileIcon, FolderIcon, XIcon } from 'lucide-react'
+import { useMemo } from 'react'
 import type { TransferMode, TransferSource } from '../types'
 import { getTransferKey, groupBySourceFolder } from '../utils'
 

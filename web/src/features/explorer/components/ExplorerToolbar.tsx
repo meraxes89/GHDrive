@@ -1,5 +1,3 @@
-import { FolderPlusIcon, SearchIcon, UploadIcon, XIcon } from 'lucide-react'
-import { Fragment, useRef } from 'react'
 import { RefreshButton } from '@shared/layout/RefreshButton'
 import { useT } from '@shared/lib/i18n'
 import {
@@ -16,6 +14,8 @@ import {
     InputGroupButton,
     InputGroupInput,
 } from '@shared/ui/input-group'
+import { FolderPlusIcon, SearchIcon, UploadIcon, XIcon } from 'lucide-react'
+import { Fragment, useRef } from 'react'
 import type { SortField, SortSpec } from '../types'
 import { getPathSegments } from '../utils'
 

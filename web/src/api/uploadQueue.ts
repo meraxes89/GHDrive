@@ -3,13 +3,7 @@
  * Explorer enqueues tasks here; AppShell mounts <TransferTray /> from features/transfers.
  * Zero feature-to-feature imports; direct input for React's useSyncExternalStore.
  */
-export type UploadTaskStatus =
-    | 'queued'
-    | 'uploading'
-    | 'committing'
-    | 'done'
-    | 'error'
-    | 'canceled'
+export type UploadTaskStatus = 'queued' | 'uploading' | 'committing' | 'done' | 'error' | 'canceled'
 
 export interface UploadTask {
     id: string

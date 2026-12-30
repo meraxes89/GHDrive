@@ -1,11 +1,3 @@
-import { RcloneTranslationError, translate } from 'rclone-i18n'
-import createRCDClient, {
-    type AsyncJobResponse,
-    type RCDArgs,
-    type RCDAsyncPath,
-    type RCDData,
-    type RCDPath,
-} from 'rclone-sdk'
 import {
     ApiError,
     buildAuthHeaders,
@@ -15,6 +7,14 @@ import {
     resolveApiAuth,
 } from '@api/client'
 import type { Language } from '@shared/lib/i18n'
+import { RcloneTranslationError, translate } from 'rclone-i18n'
+import createRCDClient, {
+    type AsyncJobResponse,
+    type RCDArgs,
+    type RCDAsyncPath,
+    type RCDData,
+    type RCDPath,
+} from 'rclone-sdk'
 
 const TRANSLATABLE_PATHS = new Set(['/config/providers', '/options/info'])
 

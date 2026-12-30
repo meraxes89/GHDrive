@@ -1,12 +1,12 @@
+import { isAuthFailureError, validateConnection } from '@api/adapters/rc/client'
+import { useT } from '@shared/lib/i18n'
+import { Button } from '@shared/ui/button'
+import { Card, CardContent, CardHeader } from '@shared/ui/card'
+import { Input } from '@shared/ui/input'
 import { useMutation } from '@tanstack/react-query'
 import { AlertTriangle, Eye, EyeOff, KeyRound, Loader2, LogIn, User } from 'lucide-react'
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Button } from '@shared/ui/button'
-import { Card, CardContent, CardHeader } from '@shared/ui/card'
-import { Input } from '@shared/ui/input'
-import { useT } from '@shared/lib/i18n'
-import { isAuthFailureError, validateConnection } from '@api/adapters/rc/client'
 
 function parseBooleanParam(value: string | null): boolean | undefined {
     if (value === 'true') {

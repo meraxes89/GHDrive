@@ -1,11 +1,11 @@
-import { lazy, Suspense } from 'react'
-import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom'
 import { AppShell } from '@app/AppShell'
 import { clearPersistedQueryCache } from '@app/query'
 import { RouteErrorBoundary } from '@app/RouteErrorBoundary'
 import { useStore } from '@app/session'
 import { TransferTray } from '@features/transfers'
 import { Spinner } from '@shared/ui/spinner'
+import { lazy, Suspense } from 'react'
+import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom'
 
 const LoginPage = lazy(() => import('@features/auth').then((m) => ({ default: m.LoginPage })))
 const DashboardPage = lazy(() =>

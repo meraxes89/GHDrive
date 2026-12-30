@@ -1,13 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { GlobeIcon, PlusIcon } from 'lucide-react'
-import { useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { toast } from 'sonner'
-import { toRecord } from './OptionField'
+import rclone from '@api/adapters/rc/client'
+import { getRemoteName, getServeAuthLabel } from '@api/adapters/rc/utils'
 import { PageContent } from '@shared/layout/PageContent'
 import { PageHeader } from '@shared/layout/PageHeader'
 import { PageWrapper } from '@shared/layout/PageWrapper'
 import { RefreshButton } from '@shared/layout/RefreshButton'
+import { useT } from '@shared/lib/i18n'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@shared/ui/alert'
 import { Button } from '@shared/ui/button'
 import {
@@ -19,17 +16,13 @@ import {
     EmptyTitle,
 } from '@shared/ui/empty'
 import { Spinner } from '@shared/ui/spinner'
-import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@shared/ui/table'
-import { useT } from '@shared/lib/i18n'
-import rclone from '@api/adapters/rc/client'
-import { getRemoteName, getServeAuthLabel } from '@api/adapters/rc/utils'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared/ui/table'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { GlobeIcon, PlusIcon } from 'lucide-react'
+import { useMemo } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
+import { toRecord } from './OptionField'
 
 export function ServesPage() {
     const t = useT()

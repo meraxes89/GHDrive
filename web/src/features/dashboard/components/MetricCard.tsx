@@ -1,10 +1,10 @@
-import { AlertTriangleIcon, CheckCircle2Icon, type LucideIcon } from 'lucide-react'
-import { Button } from '@shared/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@shared/ui/card'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
 import { formatTime } from '@shared/lib/format'
 import { useT } from '@shared/lib/i18n'
 import { cn } from '@shared/lib/ui'
+import { Button } from '@shared/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@shared/ui/card'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/ui/tooltip'
+import { AlertTriangleIcon, CheckCircle2Icon, type LucideIcon } from 'lucide-react'
 import type { AttentionItem } from '../utils/attention'
 
 export function MetricCard({

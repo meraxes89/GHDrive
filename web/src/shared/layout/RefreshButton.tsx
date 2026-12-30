@@ -1,6 +1,6 @@
-import { RefreshCwIcon } from 'lucide-react'
-import { Button } from '@shared/ui/button'
 import { cn } from '@shared/lib/ui'
+import { Button } from '@shared/ui/button'
+import { RefreshCwIcon } from 'lucide-react'
 
 interface RefreshButtonProps {
     isFetching: boolean

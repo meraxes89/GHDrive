@@ -1,6 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRightIcon, InfoIcon } from 'lucide-react'
-import { Fragment, type ReactNode, useMemo } from 'react'
+import rclone from '@api/adapters/rc/client'
+import { useT } from '@shared/lib/i18n'
+import { cn } from '@shared/lib/ui'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@shared/ui/card'
 import {
     Empty,
@@ -11,9 +11,9 @@ import {
     EmptyTitle,
 } from '@shared/ui/empty'
 import { Spinner } from '@shared/ui/spinner'
-import { useT } from '@shared/lib/i18n'
-import { cn } from '@shared/lib/ui'
-import rclone from '@api/adapters/rc/client'
+import { useQuery } from '@tanstack/react-query'
+import { ArrowUpRightIcon, InfoIcon } from 'lucide-react'
+import { Fragment, type ReactNode, useMemo } from 'react'
 
 const CHANGELOG_SOURCE_URL =
     'https://raw.githubusercontent.com/rclone/rclone/refs/heads/master/docs/content/changelog.md'

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
-import { formatBytes } from '@shared/lib/format'
 import { ResponsiveSheet } from '@shared/layout/ResponsiveSheet'
+import { formatBytes } from '@shared/lib/format'
 import { Button } from '@shared/ui/button'
 import { Input } from '@shared/ui/input'
+import { useEffect, useState } from 'react'
 import type { ExplorerModal, FileItem } from '../types'
 import { formatModTime } from '../utils'
 
@@ -100,7 +100,9 @@ export function ActionModals({
                         </Button>
                         <Button
                             type="submit"
-                            disabled={!value.trim() || value.trim() === modal.item.Name || isPending}
+                            disabled={
+                                !value.trim() || value.trim() === modal.item.Name || isPending
+                            }
                         >
                             Rename
                         </Button>
@@ -112,10 +114,7 @@ export function ActionModals({
 
     if (modal.type === 'delete') {
         const count = modal.items.length
-        const label =
-            count === 1
-                ? modal.items[0].Name
-                : `${count} items`
+        const label = count === 1 ? modal.items[0].Name : `${count} items`
         return (
             <ResponsiveSheet
                 open
@@ -142,11 +141,7 @@ export function ActionModals({
 
     // modal.type === 'info'
     return (
-        <ResponsiveSheet
-            open
-            onOpenChange={(open) => !open && onClose()}
-            title={modal.item.Name}
-        >
+        <ResponsiveSheet open onOpenChange={(open) => !open && onClose()} title={modal.item.Name}>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
                 <dt className="text-muted-foreground">Type</dt>
                 <dd>{modal.item.IsDir ? 'Folder' : modal.item.MimeType || 'File'}</dd>

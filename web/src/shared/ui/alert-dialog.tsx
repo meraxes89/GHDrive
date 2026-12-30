@@ -1,7 +1,7 @@
 import { AlertDialog as AlertDialogPrimitive } from '@base-ui/react/alert-dialog'
-import type * as React from 'react'
-import { Button } from '@shared/ui/button'
 import { cn } from '@shared/lib/ui'
+import { Button } from '@shared/ui/button'
+import type * as React from 'react'
 
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
     return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />

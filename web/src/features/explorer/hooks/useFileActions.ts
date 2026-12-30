@@ -1,10 +1,10 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
 import rclone, { rcloneAsync } from '@api/adapters/rc/client'
 import { getApiAuth } from '@api/client'
 import { queryKeys } from '@api/queryKeys'
 import { uploadQueue } from '@api/uploadQueue'
 import { useT } from '@shared/lib/i18n'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import type { TransferMode, TransferResult, TransferSource } from '../types'
 import { buildServeUrl, getSourceDir } from '../utils'
 
@@ -71,7 +71,9 @@ export function useFileActions() {
         },
         onSuccess: (_data, { fs, path }) => {
             const parentPath = path.split('/').slice(0, -1).join('/')
-            void queryClient.invalidateQueries({ queryKey: queryKeys.explorer.list(fs, parentPath) })
+            void queryClient.invalidateQueries({
+                queryKey: queryKeys.explorer.list(fs, parentPath),
+            })
         },
         onError: (error) => {
             toast.error(error instanceof Error ? error.message : t('common.unknownError'))
@@ -84,7 +86,9 @@ export function useFileActions() {
         },
         onSuccess: (_data, { fs, path }) => {
             const parentPath = path.split('/').slice(0, -1).join('/')
-            void queryClient.invalidateQueries({ queryKey: queryKeys.explorer.list(fs, parentPath) })
+            void queryClient.invalidateQueries({
+                queryKey: queryKeys.explorer.list(fs, parentPath),
+            })
         },
         onError: (error) => {
             toast.error(error instanceof Error ? error.message : t('common.unknownError'))
@@ -115,7 +119,9 @@ export function useFileActions() {
         },
         onSuccess: (_data, { fs, oldPath }) => {
             const parentPath = oldPath.split('/').slice(0, -1).join('/')
-            void queryClient.invalidateQueries({ queryKey: queryKeys.explorer.list(fs, parentPath) })
+            void queryClient.invalidateQueries({
+                queryKey: queryKeys.explorer.list(fs, parentPath),
+            })
         },
         onError: (error) => {
             toast.error(error instanceof Error ? error.message : t('common.unknownError'))

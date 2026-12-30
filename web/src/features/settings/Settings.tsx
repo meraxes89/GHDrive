@@ -1,3 +1,20 @@
+import rclone, { rcloneUploadFile } from '@api/adapters/rc/client'
+import { PageContent } from '@shared/layout/PageContent'
+import { PageHeader } from '@shared/layout/PageHeader'
+import { t as tFn, useT } from '@shared/lib/i18n'
+import { Button } from '@shared/ui/button'
+import { Input } from '@shared/ui/input'
+import {
+    Select,
+    SelectContent,
+    SelectGroup,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@shared/ui/select'
+import { Separator } from '@shared/ui/separator'
+import { Spinner } from '@shared/ui/spinner'
+import { Textarea } from '@shared/ui/textarea'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
     BookOpenIcon,
@@ -12,23 +29,6 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { PageContent } from '@shared/layout/PageContent'
-import { PageHeader } from '@shared/layout/PageHeader'
-import { Button } from '@shared/ui/button'
-import { Input } from '@shared/ui/input'
-import {
-    Select,
-    SelectContent,
-    SelectGroup,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@shared/ui/select'
-import { Separator } from '@shared/ui/separator'
-import { Spinner } from '@shared/ui/spinner'
-import { Textarea } from '@shared/ui/textarea'
-import { t as tFn, useT } from '@shared/lib/i18n'
-import rclone, { rcloneUploadFile } from '@api/adapters/rc/client'
 
 function normalizeConfigPath(path: string) {
     return path.trim().replace(/\\/g, '/')

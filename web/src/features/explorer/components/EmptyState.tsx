@@ -1,4 +1,3 @@
-import { FolderIcon } from 'lucide-react'
 import { Button } from '@shared/ui/button'
 import {
     Empty,
@@ -8,6 +7,7 @@ import {
     EmptyMedia,
     EmptyTitle,
 } from '@shared/ui/empty'
+import { FolderIcon } from 'lucide-react'
 
 interface EmptyStateProps {
     title: string
